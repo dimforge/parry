@@ -280,6 +280,21 @@ fn bvh_remove_to_partial_root_then_optimize() {
     bvh.assert_well_formed();
 }
 
+#[test]
+fn bvh_from_iter_one_or_two_leaves_with_custom_ids() {
+    let bvh = Bvh::from_iter(BvhBuildStrategy::Binned, [(3, make_test_aabb(0))]);
+    assert_eq!(bvh.leaf_node(3).and_then(|leaf| leaf.leaf_data()), Some(3));
+
+    let mut bvh = Bvh::from_iter(
+        BvhBuildStrategy::Binned,
+        [(1, make_test_aabb(0)), (0, make_test_aabb(4))],
+    );
+    bvh.assert_well_formed();
+    bvh.remove(0);
+    bvh.assert_well_formed();
+    assert_eq!(bvh.leaf_node(1).and_then(|leaf| leaf.leaf_data()), Some(1));
+}
+
 #[cfg(feature = "parallel")]
 #[cfg(all(feature = "dim3", feature = "f32"))]
 mod parallel_batch_update {
