@@ -956,28 +956,130 @@ impl PolygonalFeatureMap for ConvexPolyhedron {
         }
 
         let face = &self.faces[best_fid];
-        let i1 = face.first_vertex_or_edge;
-        // TODO: if there are more than 4 vertices, we need to select four vertices that maximize the area.
-        let num_vertices = face.num_vertices_or_edges.min(4);
+        let i1 = face.first_vertex_or_edge as usize;
+        let num_vertices = face.num_vertices_or_edges as usize;
         let i2 = i1 + num_vertices;
 
-        for (i, (vid, eid)) in self.vertices_adj_to_face[i1 as usize..i2 as usize]
-            .iter()
-            .zip(self.edges_adj_to_face[i1 as usize..i2 as usize].iter())
-            .enumerate()
-        {
-            out_feature.vertices[i] = self.points[*vid as usize];
-            out_feature.vids[i] = PackedFeatureId::vertex(*vid);
-            out_feature.eids[i] = PackedFeatureId::edge(*eid);
+        if num_vertices <= 4 {
+            for (i, (vid, eid)) in self.vertices_adj_to_face[i1..i2]
+                .iter()
+                .zip(self.edges_adj_to_face[i1..i2].iter())
+                .enumerate()
+            {
+                out_feature.vertices[i] = self.points[*vid as usize];
+                out_feature.vids[i] = PackedFeatureId::vertex(*vid);
+                out_feature.eids[i] = PackedFeatureId::edge(*eid);
+            }
+
+            out_feature.num_vertices = num_vertices;
+        } else {
+            let vids = &self.vertices_adj_to_face[i1..i2];
+            let eids = &self.edges_adj_to_face[i1..i2];
+            let chosen = select_max_area_quad_indices(&self.points, vids, face.normal);
+
+            for (i, &idx) in chosen.iter().enumerate() {
+                let vid = vids[idx];
+                let eid = eids[idx];
+                out_feature.vertices[i] = self.points[vid as usize];
+                out_feature.vids[i] = PackedFeatureId::vertex(vid);
+                out_feature.eids[i] = PackedFeatureId::edge(eid);
+            }
+
+            out_feature.num_vertices = 4;
         }
 
         out_feature.fid = PackedFeatureId::face(best_fid as u32);
-        out_feature.num_vertices = num_vertices as usize;
     }
 
     fn is_convex_polyhedron(&self) -> bool {
         true
     }
+}
+
+/// Selects 4 strictly ordered cyclic indices into `vids` (for a planar convex face with
+/// `vids.len() > 4`) forming a large-area inscribed quadrilateral while preserving cyclic
+/// winding order.
+fn select_max_area_quad_indices(points: &[Vector], vids: &[u32], normal: Vector) -> [usize; 4] {
+    let n = vids.len();
+    let pt = |k: usize| points[vids[k] as usize];
+
+    let farthest_from = |origin: Vector, skip: Option<usize>| -> usize {
+        let mut best_k = skip.map_or(0, |s| (s + n / 2) % n);
+        let mut best_d2 = (pt(best_k) - origin).length_squared();
+        for k in 0..n {
+            if skip != Some(k) {
+                let d2 = (pt(k) - origin).length_squared();
+                if d2 > best_d2 {
+                    best_d2 = d2;
+                    best_k = k;
+                }
+            }
+        }
+        best_k
+    };
+
+    let best_on_arc = |a: usize, b: usize| -> (usize, Real) {
+        let pa = pt(a);
+        let perp = (pt(b) - pa).cross(normal);
+        let len = (b + n - a) % n;
+        let mut best_k = (a + 1) % n;
+        let mut best_area: Real = -1.0;
+
+        for step in 1..len {
+            let k = (a + step) % n;
+            let area = (pt(k) - pa).dot(perp).abs();
+            if area > best_area {
+                best_area = area;
+                best_k = k;
+            }
+        }
+
+        (best_k, best_area)
+    };
+
+    // 1. Anchor `i0` farthest from the face centroid, then `i2` farthest from `i0`.
+    let center = vids
+        .iter()
+        .fold(Vector::ZERO, |acc, &v| acc + points[v as usize])
+        / (n as Real);
+    let i0 = farthest_from(center, None);
+    let i2 = farthest_from(pt(i0), Some(i0));
+
+    // 2. Pick two wing vertices maximizing triangle area on each side of the chord.
+    let arc1_len = (i2 + n - i0) % n;
+    let arc2_len = (i0 + n - i2) % n;
+    let mut quad = if arc1_len >= 2 && arc2_len >= 2 {
+        let (i1, _) = best_on_arc(i0, i2);
+        let (i3, _) = best_on_arc(i2, i0);
+        [i0, i1, i2, i3]
+    } else {
+        // Diameter endpoints are adjacent (e.g. a semicircular face): pick the apex on the
+        // remaining arc, then split whichever sub-arc adds more area.
+        let (a, b) = if arc1_len == 1 { (i0, i2) } else { (i2, i0) };
+        let (c, _) = best_on_arc(b, a);
+        let arc_bc = (c + n - b) % n;
+        let arc_ca = (a + n - c) % n;
+        let (d_bc, area_bc) = if arc_bc >= 2 {
+            best_on_arc(b, c)
+        } else {
+            (0, -1.0)
+        };
+        let (d_ca, area_ca) = if arc_ca >= 2 {
+            best_on_arc(c, a)
+        } else {
+            (0, -1.0)
+        };
+        if arc_bc >= 2 && (arc_ca < 2 || area_bc >= area_ca) {
+            [b, d_bc, c, a]
+        } else {
+            [c, d_ca, a, b]
+        }
+    };
+
+    // 3. One alternating pass against the other diagonal monotonically improves area.
+    quad[2] = best_on_arc(quad[1], quad[3]).0;
+    quad[0] = best_on_arc(quad[3], quad[1]).0;
+    quad
 }
 
 /*
@@ -1074,3 +1176,148 @@ impl ConvexPolyhedron for ConvexPolyhedron {
     }
 }
 */
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Pose;
+    use crate::query::{ContactManifold, DefaultQueryDispatcher, PersistentQueryDispatcher};
+    use crate::shape::Cuboid;
+
+    #[cfg_attr(feature = "f64", expect(clippy::unnecessary_cast))]
+    const PI: Real = f64::consts::PI as Real;
+
+    fn strictly_inside_xz_hull(pts: impl IntoIterator<Item = Vector>, q: [Real; 2]) -> bool {
+        let mut a: Vec<Real> = pts
+            .into_iter()
+            .filter(|v| (v.x - q[0]).abs() + (v.z - q[1]).abs() > 0.0)
+            .map(|v| (v.z - q[1]).atan2(v.x - q[0]))
+            .collect();
+        a.sort_by(Real::total_cmp);
+        let max_gap = a
+            .windows(2)
+            .map(|w| w[1] - w[0])
+            .chain(a.first().map(|&f| f + 2.0 * PI - a[a.len() - 1]))
+            .fold(0.0, Real::max);
+        a.len() >= 3 && max_gap < PI - 1.0e-5
+    }
+
+    fn quad_area(v: &[Vector]) -> Real {
+        0.5 * ((v[1] - v[0]).cross(v[2] - v[0]).length()
+            + (v[2] - v[0]).cross(v[3] - v[0]).length())
+    }
+
+    fn brute_force_max_quad_area(poly: &ConvexPolyhedron, fid: usize) -> Real {
+        let f = &poly.faces()[fid];
+        let i1 = f.first_vertex_or_edge as usize;
+        let vids = &poly.vertices_adj_to_face()[i1..i1 + f.num_vertices_or_edges as usize];
+        let p = |i: usize| poly.points()[vids[i] as usize];
+        let mut best: Real = 0.0;
+        for i in 0..vids.len() {
+            for j in (i + 1)..vids.len() {
+                for k in (j + 1)..vids.len() {
+                    for l in (k + 1)..vids.len() {
+                        best = best.max(quad_area(&[p(i), p(j), p(k), p(l)]));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    fn prism(angles: impl Iterator<Item = Real>, r: Real, hh: Real) -> ConvexPolyhedron {
+        let pts: Vec<Vector> = angles
+            .flat_map(|a| {
+                let (s, c) = a.sin_cos();
+                [
+                    Vector::new(r * c, -hh, r * s),
+                    Vector::new(r * c, hh, r * s),
+                ]
+            })
+            .collect();
+        ConvexPolyhedron::from_convex_hull(&pts).unwrap()
+    }
+
+    #[test]
+    fn support_feature_28gon_base_manifold_contains_centroid() {
+        let prism = prism((0..28).map(|i| (i as Real / 28.0) * 2.0 * PI), 0.032, 0.15);
+        let mut feat = PolygonalFeature::default();
+        prism.local_support_feature(Vector::NEG_Y, &mut feat);
+        assert_eq!(feat.num_vertices, 4);
+
+        let fid = feat.fid.unpack().unwrap_face() as usize;
+        let face = &prism.faces()[fid];
+        let i1 = face.first_vertex_or_edge as usize;
+        let vids = &prism.vertices_adj_to_face()[i1..i1 + 28];
+        let eids = &prism.edges_adj_to_face()[i1..i1 + 28];
+        let ring: [usize; 4] = core::array::from_fn(|s| {
+            let vid = feat.vids[s].unpack().unwrap_vertex();
+            let pos = vids.iter().position(|&v| v == vid).unwrap();
+            assert_eq!(eids[pos], feat.eids[s].unpack().unwrap_edge());
+            assert_eq!(feat.vertices[s], prism.points()[vid as usize]);
+            pos
+        });
+        let steps = [0, 1, 2, 3].map(|k| (ring[(k + 1) % 4] + 28 - ring[k]) % 28);
+        assert!(steps.iter().all(|&s| s > 0) && steps.iter().sum::<usize>() == 28);
+        let v = feat.vertices;
+        assert!((v[1] - v[0]).cross(v[2] - v[0]).dot(face.normal) > 0.0);
+        assert!(strictly_inside_xz_hull(v, [0.0, 0.0]));
+        assert!((quad_area(&v) / brute_force_max_quad_area(&prism, fid) - 1.0).abs() < 1.0e-5);
+
+        let floor = Cuboid::new(Vector::new(1.0, 0.06, 10.0));
+        let pos12 = Pose::translation(0.15, 0.06 + 0.15 - 0.001, -2.0);
+        let mut manifold = ContactManifold::<(), ()>::new();
+        DefaultQueryDispatcher
+            .contact_manifold_convex_convex(&pos12, &floor, &prism, None, None, 0.02, &mut manifold)
+            .unwrap();
+        let contacts = manifold.points.iter().map(|p| p.local_p2);
+        assert!(strictly_inside_xz_hull(contacts, [0.0, 0.0]));
+    }
+
+    #[test]
+    fn support_feature_semicircle_adjacent_diameter() {
+        // Semicircular face exercises the adjacent-diameter branch and refinement pass.
+        let prism = prism((0..=16).map(|i| (i as Real / 16.0) * PI), 1.0, 0.5);
+        let mut feat = PolygonalFeature::default();
+        prism.local_support_feature(Vector::NEG_Y, &mut feat);
+        assert_eq!(feat.num_vertices, 4);
+        let centroid = [0.0, 4.0 / (3.0 * PI)];
+        assert!(strictly_inside_xz_hull(feat.vertices, centroid));
+        let opt = brute_force_max_quad_area(&prism, feat.fid.unpack().unwrap_face() as usize);
+        assert!(quad_area(&feat.vertices) >= 0.98 * opt);
+    }
+
+    #[test]
+    fn support_feature_faces_up_to_4_vertices_unchanged() {
+        let tetra =
+            ConvexPolyhedron::from_convex_hull(&[Vector::ZERO, Vector::X, Vector::Y, Vector::Z])
+                .unwrap();
+        let cube = prism((0..4).map(|i| (i as Real / 2.0) * PI), 1.0, 1.0);
+        let (sentinel, unk) = (Vector::new(42.0, -42.0, 99.0), PackedFeatureId::UNKNOWN);
+        for poly in [&tetra, &cube] {
+            let (vids, eids) = (poly.vertices_adj_to_face(), poly.edges_adj_to_face());
+            for (fid, face) in poly.faces().iter().enumerate() {
+                let n = face.num_vertices_or_edges as usize;
+                let mut f = PolygonalFeature {
+                    vertices: [sentinel; 4],
+                    ..Default::default()
+                };
+                poly.local_support_feature(face.normal, &mut f);
+                assert_eq!(
+                    (f.num_vertices, f.fid),
+                    (n, PackedFeatureId::face(fid as u32))
+                );
+                let i1 = face.first_vertex_or_edge as usize;
+                for i in 0..n {
+                    let vid = vids[i1 + i];
+                    assert_eq!(f.vertices[i], poly.points()[vid as usize]);
+                    assert_eq!(f.vids[i], PackedFeatureId::vertex(vid));
+                    assert_eq!(f.eids[i], PackedFeatureId::edge(eids[i1 + i]));
+                }
+                for i in n..4 {
+                    assert_eq!((f.vertices[i], f.vids[i], f.eids[i]), (sentinel, unk, unk));
+                }
+            }
+        }
+    }
+}

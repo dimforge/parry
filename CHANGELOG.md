@@ -1,5 +1,12 @@
 ## Unreleased
 
+### Fixed
+
+- Fix `ConvexPolyhedron::local_support_feature` truncating faces with more than 4 vertices to the
+  first 4 consecutive vertices, which collapsed the contact support polygon onto a narrow arc of
+  high-vertex faces (such as polygonal bases). It now selects 4 cyclic vertices forming a
+  large-area inscribed quadrilateral while leaving faces with up to 4 vertices unchanged.
+
 ### Modified
 
 - Deserializing a `ContactManifoldsWorkspace` that was serialized by a custom contact-manifolds
