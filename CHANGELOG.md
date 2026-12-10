@@ -7,6 +7,12 @@
   `UnknownContactManifoldsWorkspace`, which the relevant algorithm can replace with a workspace
   of the correct type at its next execution.
 
+### Fixed
+
+- Fix `query::contact` between a support-mapped shape and a `HalfSpace` (in that order) returning a
+  wrong distance and contact points when the halfspace is translated or rotated relative to the other
+  shape ([#472](https://github.com/dimforge/parry/issues/472)).
+
 ## 0.31.1
 
 ### Modified
