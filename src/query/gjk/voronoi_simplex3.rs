@@ -56,9 +56,13 @@ impl VoronoiSimplex {
         self.prev_proj = self.proj;
         self.prev_vertices = [0, 1, 2, 3];
 
+        // Use the same distance tolerance for points, lines, and planes.
+        let eps = gjk::eps_tol();
+        let eps_squared = eps * eps;
+
         match self.dim {
             0 => {
-                if (self.vertices[0] - pt).length_squared() < gjk::eps_tol() {
+                if (self.vertices[0] - pt).length_squared() < eps_squared {
                     return false;
                 }
             }
@@ -66,7 +70,10 @@ impl VoronoiSimplex {
                 let ab = self.vertices[1] - self.vertices[0];
                 let ac = pt - self.vertices[0];
 
-                if ab.cross(ac).length_squared() < gjk::eps_tol() {
+                // |ab x ac| / |ab| is the distance from the candidate to the line.
+                // Comparing squared area directly with eps rejects valid small triangles.
+                let ab_squared = ab.length_squared();
+                if ab_squared == 0.0 || ab.cross(ac).length_squared() < eps_squared * ab_squared {
                     return false;
                 }
             }
@@ -76,7 +83,7 @@ impl VoronoiSimplex {
                 let ap = pt - self.vertices[0];
                 let n = ab.cross(ac).normalize();
 
-                if n.dot(ap).abs() < gjk::eps_tol() {
+                if n.dot(ap).abs() < eps {
                     return false;
                 }
             }
@@ -340,6 +347,52 @@ impl VoronoiSimplex {
     pub fn modify_pnts(&mut self, f: &dyn Fn(&mut CsoPoint)) {
         for i in 0..self.dim + 1 {
             f(&mut self.vertices[i])
+        }
+    }
+}
+
+#[cfg(all(test, feature = "f32"))]
+mod small_shape_tests {
+    use super::*;
+    use crate::math::Pose;
+    use crate::query::{contact, intersection_test};
+    use crate::shape::{Capsule, Cuboid};
+
+    #[test]
+    fn simplex_degeneracy_uses_distance_units() {
+        let mut simplex = VoronoiSimplex::new();
+        simplex.reset(CsoPoint::single_point(Vector::ZERO));
+        assert!(!simplex.add_point(CsoPoint::single_point(Vector::X * gjk::eps_tol() * 0.5)));
+        assert!(simplex.add_point(CsoPoint::single_point(Vector::X * 0.01)));
+        assert!(!simplex.add_point(CsoPoint::single_point(Vector::new(0.005, 0.0, 0.0))));
+        assert!(simplex.add_point(CsoPoint::single_point(Vector::new(0.01, 0.01, 0.0))));
+    }
+
+    #[test]
+    fn small_parallel_capsule_cuboid_gap() {
+        for scale in [1.0, 10.0] {
+            let capsule = Capsule::new_y(0.02 * scale, 0.01 * scale);
+            let cuboid = Cuboid::new(Vector::new(0.025, 0.005, 0.005) * scale);
+            let capsule_pos = Pose::translation(0.038 * scale, 0.0, 0.0);
+            let cuboid_pos = Pose::IDENTITY;
+            let forward = contact(&capsule_pos, &capsule, &cuboid_pos, &cuboid, 0.1 * scale)
+                .unwrap()
+                .unwrap();
+            let reverse = contact(&cuboid_pos, &cuboid, &capsule_pos, &capsule, 0.1 * scale)
+                .unwrap()
+                .unwrap();
+            assert!((forward.dist - 0.003 * scale).abs() < 1.0e-5 * scale);
+            assert!((reverse.dist - 0.003 * scale).abs() < 1.0e-5 * scale);
+            assert!(
+                !intersection_test(&capsule_pos, &capsule, &cuboid_pos, &cuboid)
+                    .unwrap()
+                    .intersecting
+            );
+            assert!(
+                !intersection_test(&cuboid_pos, &cuboid, &capsule_pos, &capsule)
+                    .unwrap()
+                    .intersecting
+            );
         }
     }
 }
