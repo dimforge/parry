@@ -6,6 +6,7 @@
   algorithm no longer fails with `"Cannot deserialize custom shape."`. It now yields the new
   `UnknownContactManifoldsWorkspace`, which the relevant algorithm can replace with a workspace
   of the correct type at its next execution.
+- `TriMesh::scaled` no longer clones the mesh’s BVH.
 
 ## 0.31.1
 
