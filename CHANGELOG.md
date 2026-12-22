@@ -2,6 +2,9 @@
 
 ### Modified
 
+- Update `rstar` to 0.14, which moves `heapless` from 0.8 to 0.9 (the unsoundness advisories
+  RUSTSEC-2026-0574 to RUSTSEC-2026-0582 are fixed in `heapless` 0.9.4).
+
 - Deserializing a `ContactManifoldsWorkspace` that was serialized by a custom contact-manifolds
   algorithm no longer fails with `"Cannot deserialize custom shape."`. It now yields the new
   `UnknownContactManifoldsWorkspace`, which the relevant algorithm can replace with a workspace
