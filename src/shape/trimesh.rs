@@ -773,8 +773,14 @@ impl TriMesh {
             self.topology = None;
         }
 
+        // `FIX_INTERNAL_EDGES` includes the `MERGE_DUPLICATE_VERTICES` bit, which doesn’t need
+        // pseudo-normals on its own.
         #[cfg(feature = "dim3")]
-        if !flags.intersects(TriMeshFlags::ORIENTED | TriMeshFlags::FIX_INTERNAL_EDGES) {
+        let needs_pseudo_normals = flags.contains(TriMeshFlags::ORIENTED)
+            || flags.contains(TriMeshFlags::FIX_INTERNAL_EDGES);
+
+        #[cfg(feature = "dim3")]
+        if !needs_pseudo_normals {
             self.pseudo_normals = None;
         }
 
@@ -808,7 +814,9 @@ impl TriMesh {
         }
 
         #[cfg(feature = "dim3")]
-        if difference.intersects(TriMeshFlags::ORIENTED | TriMeshFlags::FIX_INTERNAL_EDGES) {
+        if needs_pseudo_normals
+            && difference.intersects(TriMeshFlags::ORIENTED | TriMeshFlags::FIX_INTERNAL_EDGES)
+        {
             self.compute_pseudo_normals();
         }
 
@@ -2269,6 +2277,32 @@ mod test {
             TriMesh::with_flags(vec![], vec![], TriMeshFlags::empty()).is_err(),
             "A triangle mesh with no triangles is invalid."
         );
+    }
+
+    #[test]
+    #[cfg(feature = "dim3")]
+    fn pseudo_normals_only_for_the_flags_that_need_them() {
+        let (vtx, idx) = Cuboid::new(Vector::splat(0.5)).to_trimesh();
+        let with = |flags| TriMesh::with_flags(vtx.clone(), idx.clone(), flags).unwrap();
+        let merged = TriMeshFlags::MERGE_DUPLICATE_VERTICES;
+        assert!(with(merged).pseudo_normals().is_none());
+        assert!(with(merged | TriMeshFlags::DELETE_DUPLICATE_TRIANGLES)
+            .pseudo_normals()
+            .is_none());
+        assert!(with(TriMeshFlags::ORIENTED).pseudo_normals().is_some());
+        for fix in [
+            TriMeshFlags::FIX_INTERNAL_EDGES,
+            TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED,
+        ] {
+            assert!(with(fix).triangle_normal_constraints(0).is_some());
+
+            // Set after the vertices were merged, then removed.
+            let mut mesh = with(merged);
+            mesh.set_flags(fix).unwrap();
+            assert!(mesh.triangle_normal_constraints(0).is_some());
+            mesh.set_flags(merged).unwrap();
+            assert!(mesh.pseudo_normals().is_none());
+        }
     }
 
     #[test]

@@ -6,6 +6,8 @@
   algorithm no longer fails with `"Cannot deserialize custom shape."`. It now yields the new
   `UnknownContactManifoldsWorkspace`, which the relevant algorithm can replace with a workspace
   of the correct type at its next execution.
+- `TriMeshFlags::MERGE_DUPLICATE_VERTICES` on its own no longer makes a `TriMesh` compute
+  pseudo-normals. Only `ORIENTED`, `FIX_INTERNAL_EDGES` and `FIX_INTERNAL_EDGES_TWO_SIDED` do.
 
 ## 0.31.1
 
