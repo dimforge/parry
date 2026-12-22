@@ -1073,11 +1073,10 @@ impl TriMesh {
             });
         }
 
-        let mut bvh = self.bvh.clone();
-        bvh.scale(scale);
+        self.bvh.scale(scale);
 
         Self {
-            bvh,
+            bvh: self.bvh,
             vertices: self.vertices,
             indices: self.indices,
             #[cfg(feature = "dim3")]
@@ -2269,6 +2268,19 @@ mod test {
             TriMesh::with_flags(vec![], vec![], TriMeshFlags::empty()).is_err(),
             "A triangle mesh with no triangles is invalid."
         );
+    }
+
+    #[test]
+    fn scaled_keeps_the_bvh_around_the_triangles() {
+        let (vtx, idx) = Cuboid::new(Vector::splat(0.5)).to_trimesh();
+        let mesh = TriMesh::new(vtx, idx).unwrap();
+        let mut scale = Vector::splat(2.0);
+        scale.x = -3.0;
+        let scaled = mesh.clone().scaled(scale);
+        let expected =
+            crate::bounding_volume::details::local_point_cloud_aabb_ref(scaled.vertices());
+        assert_eq!(scaled.bvh().root_aabb(), expected);
+        assert_eq!(scaled.bvh().leaf_count(), mesh.bvh().leaf_count());
     }
 
     #[test]
