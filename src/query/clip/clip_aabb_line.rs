@@ -11,12 +11,10 @@ impl Aabb {
     #[inline]
     pub fn clip_segment(&self, pa: Vector, pb: Vector) -> Option<Segment> {
         let ab = pb - pa;
-        clip_aabb_line(self, pa, ab).map(|clip| {
-            Segment::new(
-                pa + (ab * (clip.0).0.max(0.0)),
-                pa + (ab * (clip.1).0.min(1.0)),
-            )
-        })
+        let (enter, exit) = self.clip_line_parameters(pa, ab)?;
+        let start = enter.max(0.0);
+        let end = exit.min(1.0);
+        (start <= end).then(|| Segment::new(pa + ab * start, pa + ab * end))
     }
 
     /// Computes the parameters of the two intersection points between a line and this Aabb.
@@ -133,7 +131,7 @@ pub fn clip_aabb_line(
                 far_diag = true;
             }
 
-            if tmax < 0.0 || tmin > tmax {
+            if tmin > tmax {
                 return None;
             }
         }
@@ -215,5 +213,40 @@ mod test {
         assert!(aabb_shifted
             .clip_segment(Vector::ZERO, Vector::splat(Real::NAN))
             .is_none());
+    }
+
+    #[test]
+    fn clip_segment_respects_both_endpoints() {
+        let aabb = Aabb::new(-Vector::ONE, Vector::ONE);
+        let x = Vector::X;
+        assert!(aabb.clip_segment(3.0 * x, 2.0 * x).is_none());
+        assert!(aabb.clip_segment(2.0 * x, 3.0 * x).is_none());
+        assert_eq!(aabb.clip_segment(2.0 * x, x), Some(Segment::new(x, x)));
+        assert_eq!(
+            aabb.clip_segment(2.0 * x, -2.0 * x),
+            Some(Segment::new(x, -x))
+        );
+    }
+
+    #[test]
+    fn clip_line_accepts_negative_parameters_but_rays_do_not() {
+        use crate::query::RayCast;
+
+        let aabb = Aabb::new(-Vector::ONE, Vector::ONE);
+        let ray = Ray::new(Vector::X * 2.0, Vector::X);
+        assert_eq!(
+            aabb.clip_line_parameters(ray.origin, ray.dir),
+            Some((-3.0, -1.0))
+        );
+        assert_eq!(
+            aabb.clip_line(ray.origin, ray.dir),
+            Some(Segment::new(-Vector::X, Vector::X))
+        );
+        assert!(aabb.clip_ray(&ray).is_none());
+        for solid in [false, true] {
+            assert!(aabb
+                .cast_local_ray_and_get_normal(&ray, 4.0, solid)
+                .is_none());
+        }
     }
 }
