@@ -8,6 +8,12 @@ use num::Zero;
 
 impl RayCast for Aabb {
     fn cast_local_ray(&self, ray: &Ray, max_time_of_impact: Real, solid: bool) -> Option<Real> {
+        // A hollow box needs the actual exit time, which may be beyond the
+        // ray limit. Reuse the interval test used for surface normals.
+        if !solid {
+            return ray_aabb(self, ray, max_time_of_impact, false).map(|hit| hit.0);
+        }
+
         let mut tmin: Real = 0.0;
         let mut tmax: Real = max_time_of_impact;
 
@@ -41,11 +47,7 @@ impl RayCast for Aabb {
             }
         }
 
-        if tmin.is_zero() && !solid {
-            Some(tmax)
-        } else {
-            Some(tmin)
-        }
+        Some(tmin)
     }
 
     #[inline]
@@ -80,6 +82,9 @@ fn ray_aabb(
 ) -> Option<(Real, Vector, isize)> {
     use crate::query::clip;
     clip::clip_aabb_line(aabb, ray.origin, ray.dir).and_then(|(near, far)| {
+        if far.0 < 0.0 {
+            return None;
+        }
         if near.0 < 0.0 {
             if solid {
                 Some((0.0, Vector::ZERO, far.2))
@@ -115,5 +120,14 @@ mod test {
         assert!(solid.is_some());
         assert!(hollow.is_some());
         assert_eq!(solid.unwrap().feature, FeatureId::Unknown);
+    }
+
+    #[test]
+    fn hollow_ray_must_reach_the_exit() {
+        let aabb = Aabb::new(-Vector::ONE, Vector::ONE);
+        let ray = Ray::new(Vector::ZERO, Vector::X);
+        assert_eq!(aabb.cast_local_ray(&ray, 0.5, false), None);
+        assert_eq!(aabb.cast_local_ray(&ray, 1.0, false), Some(1.0));
+        assert_eq!(aabb.cast_local_ray(&ray, 0.5, true), Some(0.0));
     }
 }
