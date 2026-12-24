@@ -7,6 +7,11 @@
   `UnknownContactManifoldsWorkspace`, which the relevant algorithm can replace with a workspace
   of the correct type at its next execution.
 
+### Fixed
+
+- Include the border radius in the mass, center of mass, and angular inertia of
+  `RoundCone` and `RoundCylinder` ([#138](https://github.com/dimforge/parry/issues/138)).
+
 ## 0.31.1
 
 ### Modified
