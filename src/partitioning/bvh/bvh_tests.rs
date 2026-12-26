@@ -348,6 +348,34 @@ mod parallel_batch_update {
     }
 }
 
+#[test]
+fn ploc_build_identical_centroids_and_remainders() {
+    // Exercise lengths 0..=20 (empty, 1, tail-only, exact multiples of 4, non-multiples)
+    // plus a larger non-multiple (515), including duplicate centroids that share identical
+    // Morton codes to verify tie-breaking and tree well-formedness.
+    for len in (0..=20).chain(core::iter::once(515)) {
+        let mut leaves = std::vec::Vec::with_capacity(len);
+        for i in 0..len {
+            let half = 0.25 + (i % 5) as Real * 0.1;
+            let aabb = if i % 4 == 0 {
+                // Force identical centroid at origin across multiple leaves.
+                Aabb::new(Vector::splat(-half), Vector::splat(half))
+            } else {
+                make_test_aabb(i)
+            };
+            leaves.push(aabb);
+        }
+
+        let bvh = Bvh::from_leaves(BvhBuildStrategy::Ploc, &leaves);
+        bvh.assert_well_formed();
+        assert_eq!(bvh.leaf_count() as usize, len);
+        for (i, expected) in leaves.iter().enumerate() {
+            let node = bvh.leaf_node(i as u32).expect("missing leaf");
+            assert_eq!(node.aabb(), *expected);
+        }
+    }
+}
+
 /// The contracts rapier's `parallel`-off ≡ `parallel`-on guarantee rests on: when rapier
 /// picks the parallel variant of one of these passes, it must get the exact result the
 /// sequential one would have produced — otherwise a build with the feature and a build

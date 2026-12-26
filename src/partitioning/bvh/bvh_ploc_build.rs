@@ -12,16 +12,27 @@ impl Bvh {
         let aabb = Aabb::from_points(leaves.iter().map(|l| l.center()));
         let inv_extents = aabb.extents().map(|e| 1.0 / e);
 
-        // Sort the leaves.
-        leaves.sort_by_cached_key(|node| {
-            let center = (node.center() - aabb.mins) * (inv_extents);
-            morton::morton_encode_u64_unorm(center)
-        });
+        // Sort the leaves using batched 4-lane Morton encoding.
+        // Sorting `(morton_code, original_index)` with `sort_unstable` preserves the exact
+        // stable tie-breaking order of `sort_by_cached_key` because every `original_index`
+        // is unique, and gathers directly into `next_leaves` (reused for the merge passes).
+        let mut next_leaves = Vec::with_capacity(leaves.len());
+        if leaves.len() > 1 {
+            let mut keys_and_indices = Vec::with_capacity(leaves.len());
+            morton::encode_u64_unorm_indexed(
+                leaves,
+                |node| (node.center() - aabb.mins) * inv_extents,
+                &mut keys_and_indices,
+            );
+            keys_and_indices.sort_unstable();
+            next_leaves.extend(keys_and_indices.iter().map(|&(_, idx)| leaves[idx]));
+            core::mem::swap(leaves, &mut next_leaves);
+            next_leaves.clear();
+        }
 
         // Build all the levels.
         const SEARCH_RADIUS: usize = 16;
         let mut merge_candidates = vec![usize::MAX; leaves.len()];
-        let mut next_leaves = Vec::with_capacity(leaves.len());
 
         while leaves.len() > 1 {
             // Find merge candidates.
