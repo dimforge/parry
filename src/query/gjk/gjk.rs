@@ -758,16 +758,32 @@ where
         };
 
         if last_chance && ltoi > 0.0 {
-            // The witnesses stay precise when large support coordinates stop the upper
-            // bound from decreasing, so refine the lower bound with their separation
-            // along the cast direction before accepting the impact.
-            let (witness1, witness2) = result(simplex, simplex.dimension() == DIM);
-            let witness_ltoi = (witness1 - witness2 - ray.origin).dot(curr_ray.dir);
-            if witness_ltoi.is_finite() && witness_ltoi > ltoi {
-                ltoi = witness_ltoi;
+            // When simplex vertices have lateral extent much larger than `max_bound`,
+            // `project_origin_and_reduce` stalls from float cancellation (`max_bound <= _eps_rel * lateral_scale`),
+            // while the barycentric witnesses remain accurate. Guarding on this conditioning
+            // bound + flatness check refines large-extent flat faces (#429) without advancing
+            // onto interior secant chords of curved shapes.
+            let denom = curr_ray.dir.dot(ldir);
+            if denom < -_eps_rel {
+                let mut lateral_scale: Real = 0.0;
+                for i in 0..=simplex.dimension() {
+                    lateral_scale = lateral_scale.max((simplex.point(i).point - proj).length());
+                }
+                if max_bound <= _eps_rel * lateral_scale {
+                    let (witness1, witness2) = result(simplex, simplex.dimension() == DIM);
+                    let witness = witness1 - witness2;
+                    let support_ldir = CsoPoint::from_shapes(pos12, g1, g2, ldir).point;
+                    let diff = support_ldir - witness;
+                    if diff.dot(ldir) <= _eps_rel * diff.length() {
+                        let witness_ltoi = (witness - ray.origin).dot(ldir) / denom;
+                        if witness_ltoi.is_finite() && witness_ltoi > ltoi {
+                            ltoi = witness_ltoi;
 
-                if ltoi / ray_length > max_time_of_impact {
-                    return None;
+                            if ltoi / ray_length > max_time_of_impact {
+                                return None;
+                            }
+                        }
+                    }
                 }
             }
 

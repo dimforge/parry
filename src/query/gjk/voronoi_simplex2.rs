@@ -53,10 +53,25 @@ impl VoronoiSimplex {
         self.prev_proj = self.proj;
         self.prev_vertices = [0, 1, 2];
 
-        for i in 0..self.dim + 1 {
-            if (self.vertices[i].point - pt.point).length_squared() < gjk::eps_tol() {
-                return false;
+        let tol = gjk::eps_tol();
+        let tol2 = tol * tol;
+
+        match self.dim {
+            0 => {
+                if (self.vertices[0].point - pt.point).length_squared() < tol2 {
+                    return false;
+                }
             }
+            1 => {
+                let ab = self.vertices[1].point - self.vertices[0].point;
+                let ac = pt.point - self.vertices[0].point;
+                let perp = ab.perp_dot(ac);
+
+                if perp * perp < tol2 * ab.length_squared() {
+                    return false;
+                }
+            }
+            _ => unreachable!(),
         }
 
         self.dim += 1;

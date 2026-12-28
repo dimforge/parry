@@ -78,3 +78,113 @@ fn shape_cast_toi_accuracy_does_not_scale_with_shape_extent() {
         );
     }
 }
+
+#[test]
+fn oblique_round_cone_ray_cast_does_not_overshoot_curved_cap() {
+    use parry3d::query::{Ray, RayCast};
+    use parry3d::shape::{Cone, RoundShape};
+
+    let h: Real = 0.5498;
+    let rb: Real = 0.389;
+    let rt: Real = 0.25;
+    let y_cone: Real = 0.017570935;
+    let rc = RoundShape {
+        inner_shape: Cone::new(0.25732906, 0.13448438),
+        border_radius: rt,
+    };
+
+    let sin_t = (rb - rt) / h;
+    let cos_t = (1.0 - sin_t * sin_t).sqrt();
+    let y1 = -h * 0.5 + rb * sin_t;
+    let r1 = rb * cos_t;
+    let y2 = h * 0.5 + rt * sin_t;
+    let r2 = rt * cos_t;
+    let exact_radius_at_y = |y: Real| -> Real {
+        if y <= y1 {
+            (rb * rb - (y + h * 0.5).powi(2)).sqrt()
+        } else if y >= y2 {
+            (rt * rt - (y - h * 0.5).powi(2)).sqrt()
+        } else {
+            r1 + ((y - y1) / (y2 - y1)) * (r2 - r1)
+        }
+    };
+
+    let phi: Real = core::f32::consts::PI / 24.0;
+    let (dx, dz) = (phi.cos(), phi.sin());
+    for y in [y1, 0.5 * (y1 + y2), y2, 0.42] {
+        let ray0 = Ray::new(
+            Vector::new(2.0, y - y_cone, 0.0),
+            Vector::new(-1.0, 0.0, 0.0),
+        );
+        let ray_mid = Ray::new(
+            Vector::new(2.0 * dx, y - y_cone, 2.0 * dz),
+            Vector::new(-dx, 0.0, -dz),
+        );
+        let r0 = 2.0
+            - rc.cast_local_ray_and_get_normal(&ray0, 4.0, true)
+                .unwrap()
+                .time_of_impact;
+        let r_mid = 2.0
+            - rc.cast_local_ray_and_get_normal(&ray_mid, 4.0, true)
+                .unwrap()
+                .time_of_impact;
+        let exact = exact_radius_at_y(y);
+        assert!(
+            (r0 - r_mid).abs() < 1.0e-6,
+            "SO(2) invariance at y={y}: r0={r0}, r_mid={r_mid}"
+        );
+        assert!(
+            (r_mid - exact).abs() < 2.5e-4,
+            "RoundCone raycast at y={y}: r_mid={r_mid}, exact={exact}, err={}",
+            r_mid - exact
+        );
+    }
+}
+
+#[test]
+fn oblique_curved_shapes_ray_cast_matches_analytic_surface() {
+    use parry3d::query::{Ray, RayCast};
+    use parry3d::shape::{Capsule, Cylinder, RoundShape};
+
+    let phi: Real = 0.37;
+    let (dx, dz) = (phi.cos(), phi.sin());
+
+    // RoundCylinder cap + flank
+    let cyl = RoundShape {
+        inner_shape: Cylinder::new(0.4, 0.3),
+        border_radius: 0.2,
+    };
+    for (y, exact_r) in [
+        (0.0, 0.5),
+        (0.25, 0.5),
+        (0.52, 0.3 + (0.04 - 0.12_f32.powi(2)).sqrt() as Real),
+    ] {
+        let ray = Ray::new(
+            Vector::new(2.0 * dx, y, 2.0 * dz),
+            Vector::new(-dx, 0.0, -dz),
+        );
+        let hit = cyl.cast_local_ray_and_get_normal(&ray, 4.0, true).unwrap();
+        let r_hit = 2.0 - hit.time_of_impact;
+        assert!(
+            (r_hit - exact_r).abs() < 2.5e-4,
+            "RoundCylinder y={y}: got {r_hit}, expected {exact_r}"
+        );
+    }
+
+    // Capsule hemisphere cap
+    let cap = Capsule::new_y(0.5, 0.35);
+    let y_cap: Real = 0.71;
+    let exact_cap_r = (0.35_f32.powi(2) - (0.71_f32 - 0.5_f32).powi(2)).sqrt() as Real;
+    let ray_cap = Ray::new(
+        Vector::new(2.0 * dx, y_cap, 2.0 * dz),
+        Vector::new(-dx, 0.0, -dz),
+    );
+    let hit_cap = cap
+        .cast_local_ray_and_get_normal(&ray_cap, 4.0, true)
+        .unwrap();
+    let r_cap = 2.0 - hit_cap.time_of_impact;
+    assert!(
+        (r_cap - exact_cap_r).abs() < 2.0e-4,
+        "Capsule cap: got {r_cap}, expected {exact_cap_r}"
+    );
+}
