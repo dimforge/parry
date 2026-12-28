@@ -242,11 +242,15 @@ impl ConvexPolygon {
         points.truncate(new_length);
         normals.truncate(new_length);
 
-        if points.len() > 2 {
-            Some(ConvexPolygon { points, normals })
-        } else {
-            None
+        if points.len() <= 2 {
+            return None;
         }
+        let mut poly = ConvexPolygon { points, normals };
+        if nremoved != 0 {
+            // A merged edge need not be exactly parallel to either original.
+            poly.update_normals()?;
+        }
+        Some(poly)
     }
 
     /// Creates a new 2D convex polygon from a set of points assumed to
@@ -394,14 +398,35 @@ impl ConvexPolygon {
     /// # }
     /// ```
     pub fn scaled(mut self, scale: Vector) -> Option<Self> {
-        self.points.iter_mut().for_each(|pt| *pt *= scale);
-
-        for n in &mut self.normals {
-            let scaled = *n * scale;
-            *n = scaled.try_normalize()?;
+        if !scale.is_finite() || scale.abs().min_element() == 0.0 {
+            return None;
+        }
+        for pt in &mut self.points {
+            *pt *= scale;
+            if !pt.is_finite() {
+                return None;
+            }
         }
 
+        // Keep CCW winding and the original starting vertex after a reflection.
+        if (scale.x < 0.0) ^ (scale.y < 0.0) {
+            self.points[1..].reverse();
+        }
+        self.update_normals()?;
         Some(self)
+    }
+
+    fn update_normals(&mut self) -> Option<()> {
+        for (i, n) in self.normals.iter_mut().enumerate() {
+            let ab = self.points[(i + 1) % self.points.len()] - self.points[i];
+            let mx = ab.abs().max_element();
+            if mx == 0.0 {
+                return None;
+            }
+            *n = Vector::new(ab.y / mx, -ab.x / mx).try_normalize()?;
+        }
+
+        Some(())
     }
 
     /// Returns a mitered offset (expanded or contracted) version of the polygon.
@@ -645,6 +670,26 @@ impl ConvexPolyhedron for ConvexPolygon {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simplified_polygon_normals_follow_merged_edges() {
+        let poly = ConvexPolygon::from_convex_polyline(vec![
+            Vector::ZERO,
+            Vector::new(1.0, -0.00001),
+            Vector::new(2.0, 0.0),
+            Vector::new(1.0, 1.0),
+        ])
+        .unwrap();
+        assert_eq!(poly.points().len(), 3);
+        assert_eq!(poly.normals()[0], -Vector::Y);
+
+        // Scaling below sqrt(MIN_POSITIVE) preserves unit normals without underflow.
+        let sub_scale = Real::MIN_POSITIVE * 0.25;
+        if sub_scale > 0.0 {
+            let tiny = poly.scaled(Vector::splat(sub_scale)).unwrap();
+            assert_eq!(tiny.normals()[0], -Vector::Y);
+        }
+    }
 
     #[test]
     fn test_dilation() {

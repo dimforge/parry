@@ -34,6 +34,11 @@ pub struct Edge {
 }
 
 impl Edge {
+    #[inline]
+    pub(crate) fn is_deleted(&self) -> bool {
+        self.deleted
+    }
+
     fn other_triangle(&self, id: u32) -> u32 {
         if id == self.faces[0] {
             self.faces[1]
@@ -531,6 +536,38 @@ impl ConvexPolyhedron {
                         }
 
                         if new_face.num_vertices_or_edges > 2 {
+                            if new_face.num_vertices_or_edges > 3 {
+                                // Recompute the merged polygon's outward normal by summing fan triangle
+                                // area vectors while omitting each triangle's longest edge, preserving
+                                // Sterbenz-exact short edges on slender faces as well as symmetry on planar/saddle faces.
+                                let start = new_face.first_vertex_or_edge as usize;
+                                let count = new_face.num_vertices_or_edges as usize;
+                                let w0 = points[vertices_adj_to_face[start] as usize];
+                                let mut sum = Vector::ZERO;
+                                for k in 1..(count - 1) {
+                                    let w1 = points[vertices_adj_to_face[start + k] as usize];
+                                    let w2 = points[vertices_adj_to_face[start + k + 1] as usize];
+                                    let d01 = w1 - w0;
+                                    let d12 = w2 - w1;
+                                    let d20 = w0 - w2;
+                                    let l01 = d01.length_squared();
+                                    let l12 = d12.length_squared();
+                                    let l20 = d20.length_squared();
+                                    sum += if l20 >= l01 && l20 >= l12 {
+                                        d01.cross(d12)
+                                    } else if l01 >= l12 {
+                                        d12.cross(d20)
+                                    } else {
+                                        d20.cross(d01)
+                                    };
+                                }
+                                let s_max = sum.abs().max_element();
+                                if s_max > 0.0 {
+                                    if let Some(unit_n) = (sum / s_max).try_normalize() {
+                                        new_face.normal = unit_n;
+                                    }
+                                }
+                            }
                             // Sometimes degenerate faces may be generated
                             // due to numerical errors resulting in an isolated
                             // edge not being deleted.
@@ -856,14 +893,72 @@ impl ConvexPolyhedron {
     /// # }
     /// ```
     pub fn scaled(mut self, scale: Vector) -> Option<Self> {
-        self.points.iter_mut().for_each(|pt| *pt *= scale);
+        let min_scale = scale.abs().min_element();
+        let max_scale = scale.abs().max_element();
+        if !scale.is_finite() || min_scale == 0.0 {
+            return None;
+        }
+        for pt in &mut self.points {
+            *pt *= scale;
+            if !pt.is_finite() {
+                return None;
+            }
+        }
 
+        let inv_scale = Vector::splat(min_scale) / scale;
+        let unit_scale = scale / max_scale;
+        let reflected = (scale.x < 0.0) ^ (scale.y < 0.0) ^ (scale.z < 0.0);
         for f in &mut self.faces {
-            f.normal = (f.normal * scale).try_normalize().unwrap_or(f.normal);
+            // Normals transform by the inverse transpose of the diagonal scale.
+            let n = f.normal * inv_scale;
+            let n_max = n.abs().max_element();
+            if n_max == 0.0 {
+                return None;
+            }
+            f.normal = (n / n_max).try_normalize()?;
+            if reflected {
+                let start = f.first_vertex_or_edge as usize;
+                let end = start + f.num_vertices_or_edges as usize;
+                // Edge i leaves vertex i. Keep the first vertex fixed.
+                self.vertices_adj_to_face[start + 1..end].reverse();
+                self.edges_adj_to_face[start..end].reverse();
+            }
         }
 
         for e in &mut self.edges {
-            e.dir = (e.dir * scale).try_normalize().unwrap_or(e.dir);
+            if reflected {
+                e.faces.swap(0, 1);
+            }
+            if e.is_deleted() {
+                continue;
+            }
+            let dir = e.dir * unit_scale;
+            let d_max = dir.abs().max_element();
+            if d_max == 0.0 {
+                return None;
+            }
+            e.dir = (dir / d_max).try_normalize()?;
+        }
+
+        if reflected {
+            // Rebuild vertex-to-(face, outgoing-edge) parallel arrays in face order.
+            for vertex in &mut self.vertices {
+                vertex.num_adj_faces_or_edge = 0;
+            }
+            for (fid, f) in self.faces.iter().enumerate() {
+                let first = f.first_vertex_or_edge as usize;
+                let last = first + f.num_vertices_or_edges as usize;
+                for idx in first..last {
+                    let vid = self.vertices_adj_to_face[idx] as usize;
+                    let eid = self.edges_adj_to_face[idx];
+                    let vertex = &mut self.vertices[vid];
+                    let slot =
+                        (vertex.first_adj_face_or_edge + vertex.num_adj_faces_or_edge) as usize;
+                    self.faces_adj_to_vertex[slot] = fid as u32;
+                    self.edges_adj_to_vertex[slot] = eid;
+                    vertex.num_adj_faces_or_edge += 1;
+                }
+            }
         }
 
         Some(self)
@@ -1074,3 +1169,85 @@ impl ConvexPolyhedron for ConvexPolyhedron {
     }
 }
 */
+
+#[cfg(test)]
+#[test]
+fn reflected_face_and_vertex_adjacency() {
+    let hull = ConvexPolyhedron::from_convex_hull(&[
+        Vector::new(-1.0, -1.0, 0.0),
+        Vector::new(1.0, -1.0, 0.0),
+        Vector::new(1.0, 1.0, 0.0),
+        Vector::new(-1.0, 1.0, 0.0),
+        Vector::new(0.3, 0.5, 1.0),
+    ])
+    .unwrap();
+    assert!(hull.clone().scaled(Vector::X).is_none());
+    for scale in [
+        Vector::new(-2.0, 0.5, 3.0),
+        Vector::new(-2.0, -0.5, 3.0),
+        -Vector::ONE,
+    ] {
+        let h = hull.clone().scaled(scale).unwrap();
+        for (fid, f) in h.faces.iter().enumerate() {
+            let start = f.first_vertex_or_edge as usize;
+            let count = f.num_vertices_or_edges as usize;
+            let ids = &h.vertices_adj_to_face[start..start + count];
+            for (i, &a) in ids.iter().enumerate() {
+                let b = ids[(i + 1) % count];
+                let c = ids[(i + 2) % count];
+                let edge_id = h.edges_adj_to_face[start + i];
+                let e = h.edges[edge_id as usize];
+                let ab = h.points[b as usize] - h.points[a as usize];
+                let bc = h.points[c as usize] - h.points[b as usize];
+                assert!(ab.cross(bc).normalize().dot(f.normal) > 1.0 - 8.0 * Real::EPSILON);
+                let side = usize::from(e.vertices[0] != a);
+                assert_eq!(e.faces[side], fid as u32);
+                assert_eq!([e.vertices[side], e.vertices[1 - side]], [a, b]);
+                assert!(ab.normalize().dot(e.dir).abs() > 1.0 - 8.0 * Real::EPSILON);
+                let v = h.vertices[a as usize];
+                let slots =
+                    v.first_adj_face_or_edge..v.first_adj_face_or_edge + v.num_adj_faces_or_edge;
+                assert!(slots
+                    .into_iter()
+                    .any(|j| h.faces_adj_to_vertex[j as usize] == fid as u32
+                        && h.edges_adj_to_vertex[j as usize] == edge_id));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn merged_face_normals_follow_retained_contour() {
+    let h = crate::math::DEFAULT_EPSILON.sqrt().sqrt() * 0.25;
+    let pts = alloc::vec![
+        Vector::new(-1.0, -1.0, 0.0),
+        Vector::new(1.0, -1.0, 0.0),
+        Vector::new(1.0, 1.0, 0.0),
+        Vector::new(-1.0, 1.0, 0.0),
+        Vector::new(0.0, 0.0, h),
+        Vector::new(0.0, 0.0, -h),
+    ];
+    let idx = [
+        [0, 1, 4],
+        [1, 2, 4],
+        [2, 3, 4],
+        [3, 0, 4],
+        [1, 0, 5],
+        [2, 1, 5],
+        [3, 2, 5],
+        [0, 3, 5],
+    ];
+    for poly in [
+        ConvexPolyhedron::from_convex_mesh(pts.clone(), &idx).unwrap(),
+        ConvexPolyhedron::from_convex_hull(&pts).unwrap(),
+    ] {
+        assert_eq!(poly.faces().len(), 2);
+        assert_eq!(poly.faces()[0].normal.x, 0.0);
+        assert_eq!(poly.faces()[0].normal.y, 0.0);
+        assert_eq!(poly.faces()[1].normal.x, 0.0);
+        assert_eq!(poly.faces()[1].normal.y, 0.0);
+        assert_eq!(poly.faces()[0].normal.z.abs(), 1.0);
+        assert_eq!(poly.faces()[0].normal, -poly.faces()[1].normal);
+    }
+}

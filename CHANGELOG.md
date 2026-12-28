@@ -7,6 +7,13 @@
   `UnknownContactManifoldsWorkspace`, which the relevant algorithm can replace with a workspace
   of the correct type at its next execution.
 
+### Fixed
+
+- Fix `ConvexPolygon::from_convex_polyline` and `ConvexPolyhedron::from_convex_mesh` retaining stale
+  seed normals after merging nearly-collinear edges or nearly-coplanar faces, and fix
+  `ConvexPolygon::scaled` and `ConvexPolyhedron::scaled` corrupting winding, face normals, and
+  adjacency under negative (reflected) or subnormal scales.
+
 ## 0.31.1
 
 ### Modified
