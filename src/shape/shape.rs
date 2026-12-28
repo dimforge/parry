@@ -1565,6 +1565,14 @@ impl Shape for Voxels {
 
 macro_rules! impl_shape_for_round_shape(
     ($S: ty, $Tag: ident, $t: tt) => {
+        impl_shape_for_round_shape!(
+            $S,
+            $Tag,
+            |density, shape: &Self| shape.inner_shape.mass_properties(density),
+            $t
+        );
+    };
+    ($S: ty, $Tag: ident, $mass_properties: expr, $t: tt) => {
         impl Shape for RoundShape<$S> {
             #[cfg(feature = "alloc")]
             fn clone_dyn(&self) -> Box<dyn Shape> {
@@ -1589,7 +1597,7 @@ macro_rules! impl_shape_for_round_shape(
             }
 
             fn mass_properties(&self, density: Real) -> MassProperties {
-                self.inner_shape.mass_properties(density)
+                $mass_properties(density, self)
             }
 
             fn is_convex(&self) -> bool {
@@ -1628,6 +1636,7 @@ macro_rules! impl_shape_for_round_shape(
 impl_shape_for_round_shape!(
     Cuboid,
     RoundCuboid,
+    MassProperties::from_round_cuboid,
     (|this: &Self, scale: Vector, _num_subdivisions: u32| {
         let shape = RoundShape {
             border_radius: this.border_radius,
@@ -1640,6 +1649,7 @@ impl_shape_for_round_shape!(
 impl_shape_for_round_shape!(
     Triangle,
     RoundTriangle,
+    MassProperties::from_round_triangle,
     (|this: &Self, scale: Vector, _num_subdivisions: u32| {
         let shape = RoundShape {
             border_radius: this.border_radius,
@@ -1654,6 +1664,7 @@ impl_shape_for_round_shape!(
 impl_shape_for_round_shape!(
     ConvexPolygon,
     RoundConvexPolygon,
+    MassProperties::from_round_convex_polygon,
     (|this: &Self, scale: Vector, _num_subdivisions: u32| {
         let shape = RoundShape {
             border_radius: this.border_radius,
@@ -1667,6 +1678,7 @@ impl_shape_for_round_shape!(
 impl_shape_for_round_shape!(
     Cylinder,
     RoundCylinder,
+    MassProperties::from_round_cylinder,
     (|this: &Self, scale: Vector, num_subdivisions: u32| {
         Some(
             this.inner_shape
@@ -1692,6 +1704,7 @@ impl_shape_for_round_shape!(
 impl_shape_for_round_shape!(
     Cone,
     RoundCone,
+    MassProperties::from_round_cone,
     (|this: &Self, scale: Vector, num_subdivisions: u32| {
         Some(
             this.inner_shape
@@ -1719,6 +1732,7 @@ impl_shape_for_round_shape!(
 impl_shape_for_round_shape!(
     ConvexPolyhedron,
     RoundConvexPolyhedron,
+    MassProperties::from_round_convex_polyhedron,
     (|this: &Self, scale: Vector, _num_subdivisions: u32| {
         let shape = RoundShape {
             border_radius: this.border_radius,
