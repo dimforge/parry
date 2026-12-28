@@ -19,6 +19,7 @@ fn clamp_recip_scale(scale: Real) -> Real {
     scale.clamp(4.0 * Real::MIN_POSITIVE, 0.25 * Real::MAX)
 }
 
+#[cfg(any(feature = "dim2", feature = "alloc"))]
 #[inline]
 fn power_of_two_scale(raw_scale: Real) -> Real {
     let clamped = clamp_recip_scale(raw_scale);
@@ -35,6 +36,57 @@ fn angle_minus_sin(theta: Real) -> Real {
     } else {
         theta - ComplexField::sin(theta)
     }
+}
+
+// Error-free product: `a * b == p + e` exactly (Dekker), barring underflow.
+#[cfg(all(feature = "dim3", feature = "alloc"))]
+#[inline]
+fn two_prod(a: Real, b: Real) -> (Real, Real) {
+    #[cfg(feature = "f32")]
+    const SPLIT: Real = 4097.0; // 2^12 + 1
+    #[cfg(feature = "f64")]
+    const SPLIT: Real = 134_217_729.0; // 2^27 + 1
+    let split = |x: Real| {
+        let t = SPLIT * x;
+        let hi = t - (t - x);
+        (hi, x - hi)
+    };
+    let p = a * b;
+    let (ah, al) = split(a);
+    let (bh, bl) = split(b);
+    (p, ((ah * bh - p) + ah * bl + al * bh) + al * bl)
+}
+
+// Error-free sum: `a + b == s + e` exactly (Knuth).
+#[cfg(all(feature = "dim3", feature = "alloc"))]
+#[inline]
+fn two_sum(a: Real, b: Real) -> (Real, Real) {
+    let s = a + b;
+    let bb = s - a;
+    (s, (a - (s - bb)) + (b - bb))
+}
+
+// Evaluates `basis^T * ((a - b) * scale)` with compensated arithmetic.
+//
+// On a slender body, rounding `a - b` or the rotation at `EPSILON * length` is a large
+// relative error on coordinates of the size of its width. `scale` must be a power of two
+// bringing `a - b` to O(1).
+#[cfg(all(feature = "dim3", feature = "alloc"))]
+fn rotated_difference(basis: &Matrix, a: Vector, b: Vector, scale: Real) -> Vector {
+    let (dx, ex) = two_sum(a.x, -b.x);
+    let (dy, ey) = two_sum(a.y, -b.y);
+    let (dz, ez) = two_sum(a.z, -b.z);
+    let hi = Vector::new(dx, dy, dz) * scale;
+    let lo = Vector::new(ex, ey, ez) * scale;
+    let dot = |axis: Vector| {
+        let (px, qx) = two_prod(axis.x, hi.x);
+        let (py, qy) = two_prod(axis.y, hi.y);
+        let (pz, qz) = two_prod(axis.z, hi.z);
+        let (s, r0) = two_sum(px, py);
+        let (s, r1) = two_sum(s, pz);
+        s + (r0 + r1 + qx + qy + qz + axis.dot(lo))
+    };
+    Vector::new(dot(basis.x_axis), dot(basis.y_axis), dot(basis.z_axis))
 }
 
 // Disk integrals without the common factor π. The axial coordinate is measured
@@ -1193,7 +1245,7 @@ impl MassProperties {
         let b_scaled = b * inv_scale;
         let pts_local: Vec<Vector> = points
             .iter()
-            .map(|&pt| to_local((pt - ref_pt) * inv_scale))
+            .map(|&pt| rotated_difference(&rot_mat, pt, ref_pt, inv_scale))
             .collect();
 
         // If subnormal vertex quantization collapsed all points onto a 1D line segment,
@@ -1247,7 +1299,7 @@ impl MassProperties {
             let wb = points[edge.vertices[1] as usize];
             // Subtract world vertices before rotating into the local frame so nearby
             // vertices across a slender cross-section stay Sterbenz-exact.
-            let d = to_local((wb - wa) * inv_scale);
+            let d = rotated_difference(&rot_mat, wb, wa, inv_scale);
             let d_max = d.abs().max_element();
             if d_max <= 0.0 {
                 has_collapsed_active_edge = true;
@@ -1332,9 +1384,9 @@ impl MassProperties {
                 let w2 = points[i2];
                 // Subtract all three world edges before rotating and omit the longest edge
                 // from the cross product so slender faces never cross two nearly-parallel O(L) diagonals.
-                let d01 = to_local((w1 - w0) * inv_scale);
-                let d12 = to_local((w2 - w1) * inv_scale);
-                let d20 = to_local((w0 - w2) * inv_scale);
+                let d01 = rotated_difference(&rot_mat, w1, w0, inv_scale);
+                let d12 = rotated_difference(&rot_mat, w2, w1, inv_scale);
+                let d20 = rotated_difference(&rot_mat, w0, w2, inv_scale);
                 let l01 = d01.length_squared();
                 let l12 = d12.length_squared();
                 let l20 = d20.length_squared();
@@ -3319,6 +3371,35 @@ mod tests {
                             sw_props.reconstruct_inertia_matrix(),
                             sw_expected.reconstruct_inertia_matrix()
                         ) <= tol * sw_expected.principal_inertia().max_element() as f64 * 4.0
+                    );
+                }
+            }
+
+            // A single direction can pass or fail depending on how the platform rounds the
+            // rotated vertices, so sweep many of them.
+            #[test]
+            fn slender_polyhedron_mass_is_accurate_in_every_direction() {
+                let border: Real = 1.0e-4;
+                let (verts, idx) = Cuboid::new(Vector::new(0.5, 0.5e-4, 0.5e-4)).to_trimesh();
+                for i in 0..64 {
+                    // Fibonacci sphere.
+                    let z = 1.0 - (2 * i + 1) as Real / 64.0;
+                    let (sin, cos) = ComplexField::sin_cos(i as Real * 2.399_963_2);
+                    let r = ComplexField::sqrt(1.0 - z * z);
+                    let dir = Vector::new(r * cos, r * sin, z).normalize();
+                    let rot = Rotation::from_rotation_arc(Vector::X, dir);
+                    let pts = verts.iter().map(|&v| rot * v).collect();
+                    let poly = ConvexPolyhedron::from_convex_mesh(pts, &idx).unwrap();
+                    let (expected, _, _) = quadrature_round_polyhedron(&poly, border, 1.0);
+                    let props = RoundConvexPolyhedron {
+                        inner_shape: poly,
+                        border_radius: border,
+                    }
+                    .mass_properties(1.0);
+                    assert_relative_eq!(
+                        props.mass() as f64,
+                        expected,
+                        max_relative = 2.0 * eps16()
                     );
                 }
             }
