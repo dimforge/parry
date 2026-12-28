@@ -10,7 +10,8 @@
 ### Fixed
 
 - Include the border radius in the mass, center of mass, and angular inertia of
-  `RoundCone` and `RoundCylinder` ([#138](https://github.com/dimforge/parry/issues/138)).
+  `RoundCone`, `RoundCylinder`, `RoundCuboid`, `RoundTriangle`, `RoundConvexPolygon`, and
+  `RoundConvexPolyhedron` ([#138](https://github.com/dimforge/parry/issues/138)).
 - Fix `ConvexPolygon::from_convex_polyline` and `ConvexPolyhedron::from_convex_mesh` retaining stale
   seed normals after merging nearly-collinear edges or nearly-coplanar faces, and fix
   `ConvexPolygon::scaled` and `ConvexPolyhedron::scaled` corrupting winding, face normals, and

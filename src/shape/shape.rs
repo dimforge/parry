@@ -1636,6 +1636,7 @@ macro_rules! impl_shape_for_round_shape(
 impl_shape_for_round_shape!(
     Cuboid,
     RoundCuboid,
+    MassProperties::from_round_cuboid,
     (|this: &Self, scale: Vector, _num_subdivisions: u32| {
         let shape = RoundShape {
             border_radius: this.border_radius,
@@ -1648,6 +1649,7 @@ impl_shape_for_round_shape!(
 impl_shape_for_round_shape!(
     Triangle,
     RoundTriangle,
+    MassProperties::from_round_triangle,
     (|this: &Self, scale: Vector, _num_subdivisions: u32| {
         let shape = RoundShape {
             border_radius: this.border_radius,
@@ -1662,6 +1664,7 @@ impl_shape_for_round_shape!(
 impl_shape_for_round_shape!(
     ConvexPolygon,
     RoundConvexPolygon,
+    MassProperties::from_round_convex_polygon,
     (|this: &Self, scale: Vector, _num_subdivisions: u32| {
         let shape = RoundShape {
             border_radius: this.border_radius,
@@ -1729,6 +1732,7 @@ impl_shape_for_round_shape!(
 impl_shape_for_round_shape!(
     ConvexPolyhedron,
     RoundConvexPolyhedron,
+    MassProperties::from_round_convex_polyhedron,
     (|this: &Self, scale: Vector, _num_subdivisions: u32| {
         let shape = RoundShape {
             border_radius: this.border_radius,
