@@ -56,9 +56,12 @@ impl VoronoiSimplex {
         self.prev_proj = self.proj;
         self.prev_vertices = [0, 1, 2, 3];
 
+        let tol = gjk::eps_tol();
+        let tol2 = tol * tol;
+
         match self.dim {
             0 => {
-                if (self.vertices[0] - pt).length_squared() < gjk::eps_tol() {
+                if (self.vertices[0] - pt).length_squared() < tol2 {
                     return false;
                 }
             }
@@ -66,7 +69,7 @@ impl VoronoiSimplex {
                 let ab = self.vertices[1] - self.vertices[0];
                 let ac = pt - self.vertices[0];
 
-                if ab.cross(ac).length_squared() < gjk::eps_tol() {
+                if ab.cross(ac).length_squared() < tol2 * ab.length_squared() {
                     return false;
                 }
             }
@@ -74,9 +77,14 @@ impl VoronoiSimplex {
                 let ab = self.vertices[1] - self.vertices[0];
                 let ac = self.vertices[2] - self.vertices[0];
                 let ap = pt - self.vertices[0];
-                let n = ab.cross(ac).normalize();
+                let n_raw = ab.cross(ac);
+                let n_scale = n_raw.abs().max_element();
+                if n_scale == 0.0 || !n_scale.is_finite() {
+                    return false;
+                }
+                let n = (n_raw / n_scale).normalize();
 
-                if n.dot(ap).abs() < gjk::eps_tol() {
+                if n.dot(ap).abs() < tol {
                     return false;
                 }
             }
