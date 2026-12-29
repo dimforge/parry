@@ -11,7 +11,9 @@ use crate::shape::{
     RoundTriangle, Segment, SubShapeId, SupportMap, Triangle,
 };
 #[cfg(feature = "dim3")]
-use crate::shape::{Cone, Cylinder, RoundCone, RoundCylinder};
+use crate::shape::{
+    Cone, Cylinder, RoundCone, RoundCylinder, TaperedCapsule, TaperedCapsuleCore, TaperedCylinder,
+};
 #[cfg(feature = "alloc")]
 use alloc::{boxed::Box, vec::Vec};
 use core::any::Any;
@@ -63,6 +65,12 @@ pub enum ShapeType {
     #[cfg(feature = "dim3")]
     /// A cone shape.
     Cone,
+    #[cfg(feature = "dim3")]
+    /// A tapered cylinder (circular frustum) shape.
+    TaperedCylinder,
+    #[cfg(feature = "dim3")]
+    /// A tapered capsule shape.
+    TaperedCapsule,
     // /// A custom shape type.
     // Custom(u8),
     /// A cuboid with rounded corners.
@@ -133,6 +141,12 @@ pub enum TypedShape<'a> {
     #[cfg(feature = "dim3")]
     /// A cone shape.
     Cone(&'a Cone),
+    #[cfg(feature = "dim3")]
+    /// A tapered cylinder (circular frustum) shape.
+    TaperedCylinder(&'a TaperedCylinder),
+    #[cfg(feature = "dim3")]
+    /// A tapered capsule shape.
+    TaperedCapsule(&'a TaperedCapsule),
     /// A cuboid with rounded corners.
     RoundCuboid(&'a RoundCuboid),
     /// A triangle with rounded corners.
@@ -188,6 +202,10 @@ impl Debug for TypedShape<'_> {
             Self::Cylinder(arg0) => f.debug_tuple("Cylinder").field(arg0).finish(),
             #[cfg(feature = "dim3")]
             Self::Cone(arg0) => f.debug_tuple("Cone").field(arg0).finish(),
+            #[cfg(feature = "dim3")]
+            Self::TaperedCylinder(arg0) => f.debug_tuple("TaperedCylinder").field(arg0).finish(),
+            #[cfg(feature = "dim3")]
+            Self::TaperedCapsule(arg0) => f.debug_tuple("TaperedCapsule").field(arg0).finish(),
             Self::RoundCuboid(arg0) => f.debug_tuple("RoundCuboid").field(arg0).finish(),
             Self::RoundTriangle(arg0) => f.debug_tuple("RoundTriangle").field(arg0).finish(),
             #[cfg(feature = "dim3")]
@@ -254,6 +272,12 @@ pub(crate) enum DeserializableTypedShape {
     #[cfg(feature = "dim3")]
     /// A cone shape.
     Cone(Cone),
+    #[cfg(feature = "dim3")]
+    /// A tapered cylinder (circular frustum) shape.
+    TaperedCylinder(TaperedCylinder),
+    #[cfg(feature = "dim3")]
+    /// A tapered capsule shape.
+    TaperedCapsule(TaperedCapsule),
     // /// A custom shape type.
     // Custom(u8),
     /// A cuboid with rounded corners.
@@ -314,6 +338,10 @@ impl DeserializableTypedShape {
             DeserializableTypedShape::Cylinder(s) => Some(SharedShape::new(s)),
             #[cfg(feature = "dim3")]
             DeserializableTypedShape::Cone(s) => Some(SharedShape::new(s)),
+            #[cfg(feature = "dim3")]
+            DeserializableTypedShape::TaperedCylinder(s) => Some(SharedShape::new(s)),
+            #[cfg(feature = "dim3")]
+            DeserializableTypedShape::TaperedCapsule(s) => Some(SharedShape::new(s)),
             DeserializableTypedShape::RoundCuboid(s) => Some(SharedShape::new(s)),
             DeserializableTypedShape::RoundTriangle(s) => Some(SharedShape::new(s)),
             #[cfg(feature = "dim3")]
@@ -632,6 +660,28 @@ impl dyn Shape {
     /// Converts this abstract shape to a mutable cone, if it is one.
     #[cfg(feature = "dim3")]
     pub fn as_cone_mut(&mut self) -> Option<&mut Cone> {
+        self.as_shape_mut()
+    }
+
+    /// Converts this abstract shape to a tapered cylinder, if it is one.
+    #[cfg(feature = "dim3")]
+    pub fn as_tapered_cylinder(&self) -> Option<&TaperedCylinder> {
+        self.as_shape()
+    }
+    /// Converts this abstract shape to a mutable tapered cylinder, if it is one.
+    #[cfg(feature = "dim3")]
+    pub fn as_tapered_cylinder_mut(&mut self) -> Option<&mut TaperedCylinder> {
+        self.as_shape_mut()
+    }
+
+    /// Converts this abstract shape to a tapered capsule, if it is one.
+    #[cfg(feature = "dim3")]
+    pub fn as_tapered_capsule(&self) -> Option<&TaperedCapsule> {
+        self.as_shape()
+    }
+    /// Converts this abstract shape to a mutable tapered capsule, if it is one.
+    #[cfg(feature = "dim3")]
+    pub fn as_tapered_capsule_mut(&mut self) -> Option<&mut TaperedCapsule> {
         self.as_shape_mut()
     }
 
@@ -1471,6 +1521,140 @@ impl Shape for Cone {
 
     fn as_polygonal_feature_map(&self) -> Option<(&dyn PolygonalFeatureMap, Real)> {
         Some((self as &dyn PolygonalFeatureMap, 0.0))
+    }
+}
+
+#[cfg(feature = "dim3")]
+impl Shape for TaperedCylinder {
+    #[cfg(feature = "alloc")]
+    fn clone_dyn(&self) -> Box<dyn Shape> {
+        Box::new(*self)
+    }
+
+    #[cfg(feature = "alloc")]
+    fn scale_dyn(&self, scale: Vector, num_subdivisions: u32) -> Option<Box<dyn Shape>> {
+        let scaled = self.scaled(scale, num_subdivisions)?;
+        Some(scaled.either::<_, _, Box<dyn Shape>>(|x| Box::new(x), |x| Box::new(x)))
+    }
+
+    fn compute_local_aabb(&self) -> Aabb {
+        self.local_aabb()
+    }
+
+    fn compute_local_bounding_sphere(&self) -> BoundingSphere {
+        self.local_bounding_sphere()
+    }
+
+    fn compute_aabb(&self, position: &Pose) -> Aabb {
+        self.aabb(position)
+    }
+
+    fn mass_properties(&self, density: Real) -> MassProperties {
+        MassProperties::from_tapered_cylinder(
+            density,
+            self.half_height,
+            self.radius_bottom,
+            self.radius_top,
+        )
+    }
+
+    fn is_convex(&self) -> bool {
+        true
+    }
+
+    fn shape_type(&self) -> ShapeType {
+        ShapeType::TaperedCylinder
+    }
+
+    fn as_typed_shape(&self) -> TypedShape<'_> {
+        TypedShape::TaperedCylinder(self)
+    }
+
+    fn ccd_thickness(&self) -> Real {
+        self.radius_bottom.min(self.radius_top).max(
+            self.half_height
+                .min(self.radius_bottom.max(self.radius_top)),
+        )
+    }
+
+    fn ccd_angular_thickness(&self) -> Real {
+        let dr = (self.radius_bottom - self.radius_top).abs();
+        let half_angle = RealField::atan2(dr, 2.0 * self.half_height);
+        (Real::frac_pi_2() - half_angle).max(0.0)
+    }
+
+    fn as_support_map(&self) -> Option<&dyn SupportMap> {
+        Some(self as &dyn SupportMap)
+    }
+
+    fn as_polygonal_feature_map(&self) -> Option<(&dyn PolygonalFeatureMap, Real)> {
+        Some((self as &dyn PolygonalFeatureMap, 0.0))
+    }
+}
+
+#[cfg(feature = "dim3")]
+impl Shape for TaperedCapsule {
+    #[cfg(feature = "alloc")]
+    fn clone_dyn(&self) -> Box<dyn Shape> {
+        Box::new(*self)
+    }
+
+    #[cfg(feature = "alloc")]
+    fn scale_dyn(&self, scale: Vector, num_subdivisions: u32) -> Option<Box<dyn Shape>> {
+        let scaled = self.scaled(scale, num_subdivisions)?;
+        Some(scaled.either::<_, _, Box<dyn Shape>>(|x| Box::new(x), |x| Box::new(x)))
+    }
+
+    fn compute_local_aabb(&self) -> Aabb {
+        self.local_aabb()
+    }
+
+    fn compute_local_bounding_sphere(&self) -> BoundingSphere {
+        self.local_bounding_sphere()
+    }
+
+    fn compute_aabb(&self, position: &Pose) -> Aabb {
+        self.aabb(position)
+    }
+
+    fn mass_properties(&self, density: Real) -> MassProperties {
+        MassProperties::from_tapered_capsule(
+            density,
+            self.half_height,
+            self.radius_bottom,
+            self.radius_top,
+        )
+    }
+
+    fn is_convex(&self) -> bool {
+        true
+    }
+
+    fn shape_type(&self) -> ShapeType {
+        ShapeType::TaperedCapsule
+    }
+
+    fn as_typed_shape(&self) -> TypedShape<'_> {
+        TypedShape::TaperedCapsule(self)
+    }
+
+    fn ccd_thickness(&self) -> Real {
+        self.radius_bottom.max(self.radius_top)
+    }
+
+    fn ccd_angular_thickness(&self) -> Real {
+        Real::frac_pi_2()
+    }
+
+    fn as_support_map(&self) -> Option<&dyn SupportMap> {
+        Some(self as &dyn SupportMap)
+    }
+
+    fn as_polygonal_feature_map(&self) -> Option<(&dyn PolygonalFeatureMap, Real)> {
+        Some((
+            TaperedCapsuleCore::from_ref(self) as &dyn PolygonalFeatureMap,
+            self.min_radius(),
+        ))
     }
 }
 

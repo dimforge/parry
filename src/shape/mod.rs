@@ -59,6 +59,12 @@ pub use self::heightfield3::*;
 pub use self::polygonal_feature3d::PolygonalFeature;
 pub use self::segment_pseudo_normals::SegmentPseudoNormals;
 #[cfg(feature = "dim3")]
+pub use self::tapered_capsule::TaperedCapsule;
+#[cfg(feature = "dim3")]
+pub(crate) use self::tapered_capsule::TaperedCapsuleCore;
+#[cfg(feature = "dim3")]
+pub use self::tapered_cylinder::TaperedCylinder;
+#[cfg(feature = "dim3")]
 pub use self::tetrahedron::{Tetrahedron, TetrahedronPointLocation};
 pub use self::triangle_pseudo_normals::TrianglePseudoNormals;
 #[cfg(feature = "alloc")]
@@ -124,6 +130,10 @@ mod heightfield3;
 #[cfg(feature = "dim3")]
 mod polygonal_feature3d;
 mod polygonal_feature_map;
+#[cfg(feature = "dim3")]
+mod tapered_capsule;
+#[cfg(feature = "dim3")]
+mod tapered_cylinder;
 #[cfg(feature = "dim3")]
 mod tetrahedron;
 #[cfg(feature = "alloc")]

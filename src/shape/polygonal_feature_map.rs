@@ -1,6 +1,6 @@
 use crate::math::Vector;
 #[cfg(feature = "dim3")]
-use crate::shape::{Cone, Cylinder, PackedFeatureId};
+use crate::shape::{Cone, Cylinder, PackedFeatureId, TaperedCapsuleCore, TaperedCylinder};
 use crate::shape::{Cuboid, PolygonalFeature, Segment, SupportMap, Triangle};
 #[cfg(feature = "dim3")]
 use crate::utils::WSign;
@@ -203,5 +203,131 @@ impl Cone {
             out_features.num_vertices = 4;
             out_features.vids = PackedFeatureId::vertices([1, 3, 5, 7]);
         }
+    }
+}
+
+#[cfg(feature = "dim3")]
+impl PolygonalFeatureMap for TaperedCylinder {
+    fn local_support_feature(&self, dir: Vector, out_features: &mut PolygonalFeature) {
+        self.support_feature_with_azimuth(dir, feature_azimuth(dir, None), out_features);
+    }
+
+    fn local_support_feature_toward(
+        &self,
+        dir: Vector,
+        hint: Vector,
+        out_features: &mut PolygonalFeature,
+    ) {
+        self.support_feature_with_azimuth(dir, feature_azimuth(dir, Some(hint)), out_features);
+    }
+}
+
+#[cfg(feature = "dim3")]
+impl TaperedCylinder {
+    fn support_feature_with_azimuth(
+        &self,
+        dir: Vector,
+        dir2: crate::math::Vector2,
+        out_features: &mut PolygonalFeature,
+    ) {
+        let d = dir.normalize_or_zero();
+        let h = self.half_height;
+        let rb = self.radius_bottom;
+        let rt = self.radius_top;
+        let slant = ((2.0 * h) * (2.0 * h) + (rb - rt) * (rb - rt)).sqrt();
+        let ny = if slant > 0.0 { (rb - rt) / slant } else { 0.0 };
+
+        if rb > 0.0 && (h == 0.0 && d.y < 0.0 || d.y < (ny - 0.35).min(-0.5)) {
+            let y = -h;
+            out_features.vertices[0] = Vector::new(dir2.x * rb, y, dir2.y * rb);
+            out_features.vertices[1] = Vector::new(-dir2.y * rb, y, dir2.x * rb);
+            out_features.vertices[2] = Vector::new(-dir2.x * rb, y, -dir2.y * rb);
+            out_features.vertices[3] = Vector::new(dir2.y * rb, y, -dir2.x * rb);
+            out_features.eids = PackedFeatureId::edges([2, 4, 6, 8]);
+            out_features.fid = PackedFeatureId::face(9);
+            out_features.num_vertices = 4;
+            out_features.vids = PackedFeatureId::vertices([1, 3, 5, 7]);
+        } else if rt > 0.0 && (h == 0.0 && d.y >= 0.0 || d.y > (ny + 0.35).max(0.5)) {
+            let y = h;
+            out_features.vertices[0] = Vector::new(dir2.x * rt, y, dir2.y * rt);
+            out_features.vertices[1] = Vector::new(-dir2.y * rt, y, dir2.x * rt);
+            out_features.vertices[2] = Vector::new(-dir2.x * rt, y, -dir2.y * rt);
+            out_features.vertices[3] = Vector::new(dir2.y * rt, y, -dir2.x * rt);
+            out_features.eids = PackedFeatureId::edges([12, 14, 16, 18]);
+            out_features.fid = PackedFeatureId::face(19);
+            out_features.num_vertices = 4;
+            out_features.vids = PackedFeatureId::vertices([11, 13, 15, 17]);
+        } else {
+            out_features.vertices[0] = Vector::new(dir2.x * rb, -h, dir2.y * rb);
+            out_features.vertices[1] = Vector::new(dir2.x * rt, h, dir2.y * rt);
+            out_features.eids = PackedFeatureId::edges([0, 0, 0, 0]);
+            out_features.fid = PackedFeatureId::face(0);
+            out_features.num_vertices = 2;
+            out_features.vids = PackedFeatureId::vertices([1, 11, 11, 11]);
+        }
+    }
+}
+
+#[cfg(feature = "dim3")]
+impl PolygonalFeatureMap for TaperedCapsuleCore {
+    fn local_support_feature(&self, dir: Vector, out_features: &mut PolygonalFeature) {
+        self.support_feature_with_azimuth(dir, feature_azimuth(dir, None), out_features);
+    }
+
+    fn local_support_feature_toward(
+        &self,
+        dir: Vector,
+        hint: Vector,
+        out_features: &mut PolygonalFeature,
+    ) {
+        self.support_feature_with_azimuth(dir, feature_azimuth(dir, Some(hint)), out_features);
+    }
+}
+
+#[cfg(feature = "dim3")]
+impl TaperedCapsuleCore {
+    fn support_feature_with_azimuth(
+        &self,
+        dir: Vector,
+        dir2: crate::math::Vector2,
+        out_features: &mut PolygonalFeature,
+    ) {
+        let h = self.0.half_height;
+        let (rb, rt) = self.core_radii();
+        let height = 2.0 * h;
+        let dr = rb - rt;
+        let d = dir.normalize_or(Vector::Y);
+
+        if dr == 0.0 && h > 0.0 {
+            out_features.vertices[0] = Vector::new(0.0, -h, 0.0);
+            out_features.vertices[1] = Vector::new(0.0, h, 0.0);
+            out_features.eids = PackedFeatureId::edges([0, 0, 0, 0]);
+            out_features.fid = PackedFeatureId::face(0);
+            out_features.num_vertices = 2;
+            out_features.vids = PackedFeatureId::vertices([0, 1, 1, 1]);
+            return;
+        }
+
+        if height > dr.abs() {
+            let sin_t = dr / height;
+            if (d.y - sin_t).abs() <= 0.25 {
+                let cos_t = (1.0 - sin_t * sin_t).max(0.0).sqrt();
+                let n_lat = Vector::new(dir2.x * cos_t, sin_t, dir2.y * cos_t);
+                out_features.vertices[0] = Vector::new(0.0, -h, 0.0) + n_lat * rb;
+                out_features.vertices[1] = Vector::new(0.0, h, 0.0) + n_lat * rt;
+                out_features.eids = PackedFeatureId::edges([0, 0, 0, 0]);
+                out_features.fid = PackedFeatureId::face(0);
+                out_features.num_vertices = 2;
+                out_features.vids = PackedFeatureId::vertices([1, 11, 11, 11]);
+                return;
+            }
+        }
+
+        let pt = self.local_support_point_toward(d);
+        out_features.vertices = [pt, pt, pt, pt];
+        out_features.eids = PackedFeatureId::edges([0, 0, 0, 0]);
+        out_features.fid = PackedFeatureId::face(0);
+        out_features.num_vertices = 1;
+        out_features.vids = PackedFeatureId::vertices([1, 1, 1, 1]);
     }
 }

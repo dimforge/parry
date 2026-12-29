@@ -150,4 +150,6 @@ mod cylinder_to_trimesh;
 #[cfg(feature = "dim3")]
 mod heightfield_to_trimesh;
 #[cfg(feature = "dim3")]
+mod tapered_to_trimesh;
+#[cfg(feature = "dim3")]
 mod voxels_to_trimesh;
