@@ -111,7 +111,13 @@ fn face_contact(
     }
 
     if dist > 0.0 {
-        return separated_contact(pos12, point1, proj2, normal1, prediction);
+        // Project the original vertex to keep the true corner distance.
+        // Project back as in closest_points_cuboid_cuboid for parallel edges.
+        let point1 = cuboid1.project_local_point(vertex, true).point;
+        let point2 = cuboid2
+            .project_local_point(pos12.inverse_transform_point(point1), true)
+            .point;
+        return separated_contact(pos12, point1, point2, normal1, prediction);
     }
     Some(Contact::new(point1, proj2, normal1, normal2, dist))
 }
@@ -189,6 +195,31 @@ mod tests {
                 -1.5,
                 Vector::X,
             );
+        }
+    }
+
+    #[test]
+    fn separated_corners_use_the_euclidean_distance() {
+        use crate::math::RealField;
+        let cube = Cuboid::new(Vector::ONE);
+        let translation = Vector::X * 3.0 + Vector::Y * 4.5;
+        #[cfg(feature = "dim2")]
+        let pose = Pose::new(translation, Real::frac_pi_6());
+        #[cfg(feature = "dim3")]
+        let pose = Pose::new(translation, Vector::Z * Real::frac_pi_6());
+
+        let corner = Vector::X + Vector::Y;
+        let (normal, dist) = (pose * -corner - corner).normalize_and_length();
+        for prediction in [10.0, 3.0] {
+            check_contact(pose, &cube, &cube, prediction, dist, normal);
+        }
+        assert!(contact_cuboid_cuboid(&pose, &cube, &cube, 2.6).is_none());
+
+        // The closest edges can overlap along Z without their endpoints aligning.
+        #[cfg(feature = "dim3")]
+        for z in [-1.5, 1.5] {
+            let shifted = Pose::from_translation(Vector::Z * z) * pose;
+            check_contact(shifted, &cube, &cube, 3.0, dist, normal);
         }
     }
 
