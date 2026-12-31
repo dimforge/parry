@@ -11,7 +11,7 @@ use crate::shape::{
     TriMesh, TriMeshFlags, Triangle, TypedShape, Voxels,
 };
 #[cfg(feature = "dim3")]
-use crate::shape::{Cone, ConvexPolyhedron, Cylinder};
+use crate::shape::{Cone, ConvexPolyhedron, Cylinder, TaperedCapsule, TaperedCylinder};
 use crate::transformation::vhacd::{VHACDParameters, VHACD};
 use crate::transformation::voxelization::{FillMode, VoxelSet};
 #[cfg(feature = "dim3")]
@@ -249,6 +249,28 @@ impl SharedShape {
     #[cfg(feature = "dim3")]
     pub fn cone(half_height: Real, radius: Real) -> Self {
         SharedShape(Arc::new(Cone::new(half_height, radius)))
+    }
+
+    /// Initialize a tapered cylinder (circular frustum) defined by its half-height
+    /// along the Y axis, bottom radius at `-half_height`, and top radius at `+half_height`.
+    #[cfg(feature = "dim3")]
+    pub fn tapered_cylinder(half_height: Real, radius_bottom: Real, radius_top: Real) -> Self {
+        SharedShape(Arc::new(TaperedCylinder::new(
+            half_height,
+            radius_bottom,
+            radius_top,
+        )))
+    }
+
+    /// Initialize a tapered capsule defined by its half-height along the Y axis,
+    /// bottom sphere radius at `-half_height`, and top sphere radius at `+half_height`.
+    #[cfg(feature = "dim3")]
+    pub fn tapered_capsule(half_height: Real, radius_bottom: Real, radius_top: Real) -> Self {
+        SharedShape(Arc::new(TaperedCapsule::new(
+            half_height,
+            radius_bottom,
+            radius_top,
+        )))
     }
 
     /// Initialize a cuboid shape defined by its half-extents.

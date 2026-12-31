@@ -3,7 +3,7 @@ use crate::bounding_volume::Aabb;
 use crate::math::Pose;
 use crate::shape::Segment;
 #[cfg(feature = "dim3")]
-use crate::shape::{Cone, Cylinder};
+use crate::shape::{Cone, Cylinder, TaperedCapsule, TaperedCylinder};
 
 #[cfg(feature = "dim3")]
 impl Cone {
@@ -32,6 +32,48 @@ impl Cylinder {
     #[inline]
     pub fn local_aabb(&self) -> Aabb {
         bounding_volume::details::local_support_map_aabb(self)
+    }
+}
+
+#[cfg(feature = "dim3")]
+impl TaperedCylinder {
+    /// Computes the world-space [`Aabb`] of this tapered cylinder, transformed by `pos`.
+    #[inline]
+    pub fn aabb(&self, pos: &Pose) -> Aabb {
+        bounding_volume::details::support_map_aabb(pos, self)
+    }
+
+    /// Computes the local-space [`Aabb`] of this tapered cylinder.
+    #[inline]
+    pub fn local_aabb(&self) -> Aabb {
+        let r = self.radius_bottom.max(self.radius_top);
+        Aabb::new(
+            crate::math::Vector::new(-r, -self.half_height, -r),
+            crate::math::Vector::new(r, self.half_height, r),
+        )
+    }
+}
+
+#[cfg(feature = "dim3")]
+impl TaperedCapsule {
+    /// Computes the world-space [`Aabb`] of this tapered capsule, transformed by `pos`.
+    #[inline]
+    pub fn aabb(&self, pos: &Pose) -> Aabb {
+        bounding_volume::details::support_map_aabb(pos, self)
+    }
+
+    /// Computes the local-space [`Aabb`] of this tapered capsule.
+    #[inline]
+    pub fn local_aabb(&self) -> Aabb {
+        let r = self.radius_bottom.max(self.radius_top);
+        let y_min =
+            (-self.half_height - self.radius_bottom).min(self.half_height - self.radius_top);
+        let y_max =
+            (-self.half_height + self.radius_bottom).max(self.half_height + self.radius_top);
+        Aabb::new(
+            crate::math::Vector::new(-r, y_min, -r),
+            crate::math::Vector::new(r, y_max, r),
+        )
     }
 }
 

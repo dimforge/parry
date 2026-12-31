@@ -25,6 +25,8 @@ mod ray_halfspace;
 mod ray_heightfield;
 mod ray_round_shape;
 mod ray_support_map;
+#[cfg(feature = "dim3")]
+mod ray_tapered;
 mod ray_triangle;
 #[cfg(feature = "alloc")]
 mod ray_trimesh;
