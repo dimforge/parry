@@ -205,4 +205,47 @@ mod tests {
             "conical flank on plane should emit 2-point generator manifold"
         );
     }
+
+    #[test]
+    fn wide_tapered_cylinder_caps_are_reachable() {
+        use crate::shape::{PolygonalFeature, PolygonalFeatureMap};
+
+        let dispatcher = DefaultQueryDispatcher;
+        let floor = Cuboid::new(Vector::new(5.0, 0.5, 5.0));
+
+        // |rb - rt| > 1.71 * half_height previously pushed the cap threshold outside [-1, 1]
+        for (h, rb, rt, dir) in [
+            (0.5, 0.5, 1.5, -Vector::Y),
+            (0.5, 1.5, 0.5, Vector::Y),
+            (0.05, 0.2, 2.0, -Vector::Y),
+        ] {
+            let shape = TaperedCylinder::new(h, rb, rt);
+            let mut f = PolygonalFeature::default();
+            shape.local_support_feature(dir, &mut f);
+            assert_eq!(
+                f.num_vertices, 4,
+                "wide TaperedCylinder({h}, {rb}, {rt}) small cap must return 4 vertices for dir={dir:?}"
+            );
+            let slant = ((2.0 * h) * (2.0 * h) + (rb - rt) * (rb - rt)).sqrt();
+            let side_dir = Vector::new(2.0 * h / slant, (rb - rt) / slant, 0.0);
+            shape.local_support_feature(side_dir, &mut f);
+            assert_eq!(
+                f.num_vertices, 2,
+                "wide TaperedCylinder({h}, {rb}, {rt}) side normal must return 2 vertices"
+            );
+        }
+
+        // Standing upright on its small bottom cap must produce a full 4-point contact manifold
+        let wide = TaperedCylinder::new(0.5, 0.5, 1.5);
+        let pos = Pose::from_parts(Vector::new(0.0, 1.0, 0.0), Rotation::IDENTITY);
+        let mut m = ContactManifold::<(), ()>::new();
+        dispatcher
+            .contact_manifold_convex_convex(&pos, &floor, &wide, None, None, 0.02, &mut m)
+            .expect("wide TaperedCylinder vs Cuboid must be supported");
+        assert!(
+            m.points.len() >= 4,
+            "wide TaperedCylinder upright on small cap should produce >= 4 contacts, got {}",
+            m.points.len()
+        );
+    }
 }

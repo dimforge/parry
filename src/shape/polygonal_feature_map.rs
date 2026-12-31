@@ -237,7 +237,9 @@ impl TaperedCylinder {
         let slant = ((2.0 * h) * (2.0 * h) + (rb - rt) * (rb - rt)).sqrt();
         let ny = if slant > 0.0 { (rb - rt) / slant } else { 0.0 };
 
-        if rb > 0.0 && (h == 0.0 && d.y < 0.0 || d.y < (ny - 0.35).min(-0.5)) {
+        if rb > 0.0
+            && (h == 0.0 && d.y < 0.0 || d.y < (ny - 0.35).max(0.5 * (ny - 1.0)).min(-0.5))
+        {
             let y = -h;
             out_features.vertices[0] = Vector::new(dir2.x * rb, y, dir2.y * rb);
             out_features.vertices[1] = Vector::new(-dir2.y * rb, y, dir2.x * rb);
@@ -247,7 +249,9 @@ impl TaperedCylinder {
             out_features.fid = PackedFeatureId::face(9);
             out_features.num_vertices = 4;
             out_features.vids = PackedFeatureId::vertices([1, 3, 5, 7]);
-        } else if rt > 0.0 && (h == 0.0 && d.y >= 0.0 || d.y > (ny + 0.35).max(0.5)) {
+        } else if rt > 0.0
+            && (h == 0.0 && d.y >= 0.0 || d.y > (ny + 0.35).min(0.5 * (ny + 1.0)).max(0.5))
+        {
             let y = h;
             out_features.vertices[0] = Vector::new(dir2.x * rt, y, dir2.y * rt);
             out_features.vertices[1] = Vector::new(-dir2.y * rt, y, dir2.x * rt);
