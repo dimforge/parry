@@ -1,3 +1,5 @@
+#[cfg(not(feature = "std"))]
+use crate::math::ComplexField;
 use crate::math::{Real, RealField, Vector};
 use crate::shape::{TaperedCapsule, TaperedCylinder};
 use crate::transformation::utils;

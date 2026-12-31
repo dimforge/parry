@@ -1,5 +1,7 @@
 //! Support mapping based TaperedCylinder (circular frustum) shape.
 
+#[cfg(not(feature = "std"))]
+use crate::math::ComplexField;
 use crate::math::{Real, Vector};
 use crate::shape::SupportMap;
 

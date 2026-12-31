@@ -1,3 +1,5 @@
+#[cfg(not(feature = "std"))]
+use crate::math::ComplexField;
 use crate::math::Vector;
 #[cfg(feature = "dim3")]
 use crate::shape::{Cone, Cylinder, PackedFeatureId, TaperedCapsuleCore, TaperedCylinder};
@@ -237,8 +239,7 @@ impl TaperedCylinder {
         let slant = ((2.0 * h) * (2.0 * h) + (rb - rt) * (rb - rt)).sqrt();
         let ny = if slant > 0.0 { (rb - rt) / slant } else { 0.0 };
 
-        if rb > 0.0
-            && (h == 0.0 && d.y < 0.0 || d.y < (ny - 0.35).max(0.5 * (ny - 1.0)).min(-0.5))
+        if rb > 0.0 && (h == 0.0 && d.y < 0.0 || d.y < (ny - 0.35).max(0.5 * (ny - 1.0)).min(-0.5))
         {
             let y = -h;
             out_features.vertices[0] = Vector::new(dir2.x * rb, y, dir2.y * rb);

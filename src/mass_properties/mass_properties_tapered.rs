@@ -1,4 +1,6 @@
 use crate::mass_properties::MassProperties;
+#[cfg(not(feature = "std"))]
+use crate::math::ComplexField;
 use crate::math::{Real, Rotation, Vector};
 use num::Zero;
 
@@ -32,6 +34,7 @@ fn poly_slab_moments_f64(y_a: f64, y_b: f64, c0: f64, c1: f64, c2: f64) -> (f64,
 
 impl MassProperties {
     /// Closed-form mass properties of a Y-aligned circular frustum (`TaperedCylinder`).
+    #[allow(clippy::unnecessary_cast)]
     pub fn from_tapered_cylinder(
         density: Real,
         half_height: Real,
@@ -68,6 +71,7 @@ impl MassProperties {
     }
 
     /// Closed-form Archimedes slice mass properties of a Y-aligned `TaperedCapsule`.
+    #[allow(clippy::unnecessary_cast)]
     pub fn from_tapered_capsule(
         density: Real,
         half_height: Real,

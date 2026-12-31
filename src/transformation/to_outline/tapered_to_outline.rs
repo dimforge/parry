@@ -1,3 +1,5 @@
+#[cfg(not(feature = "std"))]
+use crate::math::ComplexField;
 use crate::math::{Real, RealField, Vector};
 use crate::shape::{TaperedCapsule, TaperedCylinder};
 use crate::transformation::utils;
@@ -63,9 +65,11 @@ impl TaperedCapsule {
             0.0
         };
 
-        for &(cx, cz) in &[(1.0 as Real, 0.0 as Real), (0.0, 1.0)] {
+        let axes: [(Real, Real); 2] = [(1.0, 0.0), (0.0, 1.0)];
+        let signs: [Real; 2] = [1.0, -1.0];
+        for &(cx, cz) in &axes {
             let mut ring = Vec::new();
-            for s in &[1.0 as Real, -1.0] {
+            for s in &signs {
                 if s > &0.0 {
                     for i in 0..=half {
                         let a = -half_pi + ((theta + half_pi) * (i as Real)) / (half as Real);

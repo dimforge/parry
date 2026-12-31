@@ -1,3 +1,5 @@
+#[cfg(not(feature = "std"))]
+use crate::math::ComplexField;
 use crate::math::{Real, Vector};
 use crate::query::{Ray, RayCast, RayIntersection};
 use crate::shape::{FeatureId, TaperedCapsule, TaperedCylinder};
