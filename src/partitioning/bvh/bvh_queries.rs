@@ -1,36 +1,9 @@
-use super::{Bvh, BvhNode};
+use super::{Bvh, BvhLeafCost, BvhNode};
 use crate::bounding_volume::Aabb;
-use crate::math::Real;
-use crate::math::Vector;
+use crate::math::{Real, Vector, VectorExt, DIM};
 use crate::query::PointProjection;
 use crate::query::{PointQuery, Ray};
 use crate::shape::FeatureId;
-
-#[cfg(all(feature = "dim3", feature = "f32"))]
-pub(super) struct SimdInvRay {
-    // TODO: we need to use `glam` here instead of `wide` because `wide` is lacking
-    //       operations for getting the min/max vector element.
-    //       We can switch back to `wide` once it's supported.
-    pub origin: glamx::Vec3A,
-    pub inv_dir: glamx::Vec3A,
-}
-
-#[cfg(all(feature = "dim3", feature = "f32"))]
-impl From<Ray> for SimdInvRay {
-    fn from(ray: Ray) -> Self {
-        let inv_dir = ray.dir.map(|r| {
-            if r.abs() < Real::EPSILON {
-                r.signum() / Real::EPSILON
-            } else {
-                1.0 / r
-            }
-        });
-        Self {
-            origin: glamx::Vec3A::from([ray.origin.x, ray.origin.y, ray.origin.z]),
-            inv_dir: glamx::Vec3A::from([inv_dir.x, inv_dir.y, inv_dir.z]),
-        }
-    }
-}
 
 impl Bvh {
     /// Returns an iterator over all leaves whose AABBs intersect the given AABB.
@@ -252,24 +225,69 @@ impl Bvh {
         )
     }
 
-    /// Casts a ray on this BVH using the provided leaf ray-cast function.
-    ///
-    /// The `primitive_check` delegates the ray-casting task to an external function that
-    /// is assumed to map a leaf index to an actual geometry to cast a ray on. The `Real` argument
-    /// given to that closure is the distance to the closest ray hit found so far (or is equal to
-    /// `max_time_of_impact` if no projection was found so far).
-    #[cfg(not(all(feature = "dim3", feature = "f32")))]
-    pub fn cast_ray(
+    /// Casts a ray on this BVH using a precomputed inverse-direction slab test and
+    /// an arbitrary leaf cost.
+    #[inline]
+    pub(crate) fn cast_ray_with_cost<L: BvhLeafCost>(
         &self,
         ray: &Ray,
         max_time_of_impact: Real,
-        primitive_check: impl Fn(u32, Real) -> Option<Real>,
-    ) -> Option<(u32, Real)> {
-        self.find_best(
-            max_time_of_impact,
-            |node: &BvhNode, best_so_far| node.cast_ray(ray, best_so_far),
-            primitive_check,
-        )
+        primitive_check: impl Fn(u32, Real) -> Option<L>,
+    ) -> Option<(u32, L)> {
+        if !ray.origin.is_finite() || !ray.dir.is_finite() {
+            return self.find_best(
+                max_time_of_impact,
+                |node: &BvhNode, best_so_far| node.cast_ray(ray, best_so_far),
+                primitive_check,
+            );
+        }
+
+        let mut inv_dir = [0.0; DIM];
+        let mut all_nonzero = true;
+        for (i, slot) in inv_dir.iter_mut().enumerate() {
+            let d = ray.dir.vget(i);
+            if d == 0.0 {
+                all_nonzero = false;
+            } else {
+                let inv = 1.0 / d;
+                if !inv.is_finite() {
+                    return self.find_best(
+                        max_time_of_impact,
+                        |node: &BvhNode, best_so_far| node.cast_ray(ray, best_so_far),
+                        primitive_check,
+                    );
+                }
+                *slot = inv;
+            }
+        }
+
+        if all_nonzero {
+            #[cfg(all(feature = "dim3", feature = "f32"))]
+            {
+                let origin = glamx::Vec3A::from([ray.origin.x, ray.origin.y, ray.origin.z]);
+                let inv_dir = glamx::Vec3A::from(inv_dir);
+                self.find_best(
+                    max_time_of_impact,
+                    |node: &BvhNode, _| node.cast_inv_ray_simd_exact(origin, inv_dir),
+                    primitive_check,
+                )
+            }
+            #[cfg(not(all(feature = "dim3", feature = "f32")))]
+            {
+                let inv_dir = Vector::from(inv_dir);
+                self.find_best(
+                    max_time_of_impact,
+                    |node: &BvhNode, _| node.cast_inv_ray_exact(ray.origin, inv_dir),
+                    primitive_check,
+                )
+            }
+        } else {
+            self.find_best(
+                max_time_of_impact,
+                |node: &BvhNode, _| node.cast_inv_ray_axis_aligned(ray.origin, inv_dir),
+                primitive_check,
+            )
+        }
     }
 
     /// Casts a ray on this BVH using the provided leaf ray-cast function.
@@ -278,42 +296,12 @@ impl Bvh {
     /// is assumed to map a leaf index to an actual geometry to cast a ray on. The `Real` argument
     /// given to that closure is the distance to the closest ray hit found so far (or is equal to
     /// `max_time_of_impact` if no projection was found so far).
-    #[cfg(all(feature = "dim3", feature = "f32"))]
     pub fn cast_ray(
         &self,
         ray: &Ray,
         max_time_of_impact: Real,
         primitive_check: impl Fn(u32, Real) -> Option<Real>,
     ) -> Option<(u32, Real)> {
-        // The commented code below relies on depth-first traversal instead of
-        // depth first. Interesting to compare both approaches (the best-first is
-        // expected to be consistently faster though).
-        //
-        // let simd_inv_ray = SimdInvRay::from(*ray);
-        // let mut best_primitive = u32::MAX;
-        // let mut best_toi = Real::MAX;
-        // self.traverse(|node: &BvhNode| {
-        //     if node.cast_inv_ray_simd(&simd_inv_ray) >= best_toi {
-        //         return TraversalAction::Prune;
-        //     }
-        //
-        //     if let Some(primitive) = node.leaf_data() {
-        //         let toi = primitive_check(primitive as u32, best_toi);
-        //         if toi < best_toi {
-        //             best_primitive = primitive as u32;
-        //             best_toi = toi;
-        //         }
-        //     }
-        //
-        //     TraversalAction::Continue
-        // });
-        // (best_primitive, best_toi)
-
-        let simd_inv_ray = SimdInvRay::from(*ray);
-        self.find_best(
-            max_time_of_impact,
-            |node: &BvhNode, _best_so_far| node.cast_inv_ray_simd(&simd_inv_ray),
-            primitive_check,
-        )
+        self.cast_ray_with_cost(ray, max_time_of_impact, primitive_check)
     }
 }

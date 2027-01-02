@@ -1190,27 +1190,87 @@ impl BvhNode {
             .unwrap_or(Real::MAX)
     }
 
-    /// Casts a ray on this AABB, with SIMD optimizations.
+    /// Casts a ray with precomputed finite inverse direction on this AABB using SIMD.
     ///
-    /// Returns `Real::MAX` if there is no hit.
+    /// Returns `f32::MAX` if there is no hit.
     #[cfg(all(feature = "dim3", feature = "f32"))]
-    pub(super) fn cast_inv_ray_simd(&self, ray: &super::bvh_queries::SimdInvRay) -> f32 {
+    #[inline]
+    pub(super) fn cast_inv_ray_simd_exact(
+        &self,
+        origin: glamx::Vec3A,
+        inv_dir: glamx::Vec3A,
+    ) -> f32 {
         let simd_self = self.as_simd();
-        let t1 = (simd_self.mins - ray.origin) * ray.inv_dir;
-        let t2 = (simd_self.maxs - ray.origin) * ray.inv_dir;
+        let t1 = (simd_self.mins - origin) * inv_dir;
+        let t2 = (simd_self.maxs - origin) * inv_dir;
 
         let tmin = t1.min(t2);
         let tmax = t1.max(t2);
-        // let tmin = tmin.as_array_ref();
-        // let tmax = tmax.as_array_ref();
-        let tmin_n = tmin.max_element(); // tmin[0].max(tmin[1].max(tmin[2]));
-        let tmax_n = tmax.min_element(); // tmax[0].min(tmax[1].min(tmax[2]));
+        let tmin_n = tmin.max_element().max(0.0);
+        let tmax_n = tmax.min_element();
 
-        if tmax_n >= tmin_n && tmax_n >= 0.0 {
+        if tmax_n >= tmin_n {
             tmin_n
         } else {
             f32::MAX
         }
+    }
+
+    /// Casts a ray with precomputed finite inverse direction on this AABB.
+    ///
+    /// Returns `Real::MAX` if there is no hit.
+    #[cfg(not(all(feature = "dim3", feature = "f32")))]
+    #[inline]
+    pub(super) fn cast_inv_ray_exact(&self, origin: Vector, inv_dir: Vector) -> Real {
+        let t1 = (self.mins - origin) * inv_dir;
+        let t2 = (self.maxs - origin) * inv_dir;
+
+        let tmin = t1.min(t2);
+        let tmax = t1.max(t2);
+        let tmin_n = tmin.max_element().max(0.0);
+        let tmax_n = tmax.min_element();
+
+        if tmax_n >= tmin_n {
+            tmin_n
+        } else {
+            Real::MAX
+        }
+    }
+
+    /// Casts a ray whose direction has at least one zero component (`inv_dir[i] == 0.0`)
+    /// and finite inverse directions on all non-zero axes.
+    ///
+    /// Returns `Real::MAX` if there is no hit.
+    #[inline]
+    pub(super) fn cast_inv_ray_axis_aligned(
+        &self,
+        origin: Vector,
+        inv_dir: [Real; crate::math::DIM],
+    ) -> Real {
+        use crate::math::VectorExt;
+
+        let mut tmin: Real = 0.0;
+        let mut tmax: Real = Real::MAX;
+
+        for (i, &inv) in inv_dir.iter().enumerate() {
+            if inv == 0.0 {
+                let o = origin.vget(i);
+                if o < self.mins.vget(i) || o > self.maxs.vget(i) {
+                    return Real::MAX;
+                }
+            } else {
+                let t1 = (self.mins.vget(i) - origin.vget(i)) * inv;
+                let t2 = (self.maxs.vget(i) - origin.vget(i)) * inv;
+                let (near, far) = if t1 > t2 { (t2, t1) } else { (t1, t2) };
+                tmin = tmin.max(near);
+                tmax = tmax.min(far);
+                if tmin > tmax {
+                    return Real::MAX;
+                }
+            }
+        }
+
+        tmin
     }
 }
 
