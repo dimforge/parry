@@ -1,5 +1,4 @@
 use crate::math::{IVectorExt, Real, Vector, VectorExt};
-use crate::partitioning::BvhNode;
 use crate::query::{Ray, RayCast, RayIntersection};
 use crate::shape::{Voxels, VoxelsChunkRef};
 
@@ -12,14 +11,10 @@ impl RayCast for Voxels {
         solid: bool,
     ) -> Option<RayIntersection> {
         self.chunk_bvh()
-            .find_best(
-                max_time_of_impact,
-                |node: &BvhNode, best_so_far| node.cast_ray(ray, best_so_far),
-                |primitive, best_so_far| {
-                    let chunk = self.chunk_ref(primitive);
-                    chunk.cast_local_ray_and_get_normal(ray, best_so_far, solid)
-                },
-            )
+            .cast_ray_with_cost(ray, max_time_of_impact, |primitive, best_so_far| {
+                let chunk = self.chunk_ref(primitive);
+                chunk.cast_local_ray_and_get_normal(ray, best_so_far, solid)
+            })
             .map(|(_chunk_id, hit)| hit)
     }
 }

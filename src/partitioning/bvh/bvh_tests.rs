@@ -458,3 +458,228 @@ mod parallel_matches_sequential {
         );
     }
 }
+
+#[test]
+fn find_best_prunes_deferred_branches_and_preserves_hits() {
+    use crate::query::{Ray, RayCast};
+    use core::cell::Cell;
+
+    // 16 disjoint AABBs laid out along +X at [10*i, 10*i + 1].
+    let leaves: alloc::vec::Vec<Aabb> = (0..16)
+        .map(|i| {
+            let x = (i as Real) * 10.0;
+            #[cfg(feature = "dim2")]
+            let (mins, maxs) = (Vector::new(x, 0.0), Vector::new(x + 1.0, 1.0));
+            #[cfg(feature = "dim3")]
+            let (mins, maxs) = (Vector::new(x, 0.0, 0.0), Vector::new(x + 1.0, 1.0, 1.0));
+            Aabb::new(mins, maxs)
+        })
+        .collect();
+    let bvh = Bvh::from_leaves(BvhBuildStrategy::Binned, &leaves);
+
+    #[cfg(feature = "dim2")]
+    let ray = Ray::new(Vector::new(-5.0, 0.5), Vector::new(1.0, 0.0));
+    #[cfg(feature = "dim3")]
+    let ray = Ray::new(Vector::new(-5.0, 0.5, 0.5), Vector::new(1.0, 0.0, 0.0));
+
+    // Track whether `aabb_cost` is ever invoked on a node whose AABB starts strictly
+    // beyond the already-found closest hit (`t = 5.0` on leaf 0) after leaf 0 is hit.
+    let hit_found = Cell::new(false);
+    let scored_far_after_hit = Cell::new(0usize);
+    let best = bvh.find_best(
+        1000.0,
+        |node, best_so_far| {
+            if hit_found.get() && node.mins().x > 10.0 {
+                scored_far_after_hit.set(scored_far_after_hit.get() + 1);
+            }
+            node.cast_ray(&ray, best_so_far)
+        },
+        |leaf_id, best_so_far| {
+            let toi = leaves[leaf_id as usize].cast_local_ray(&ray, best_so_far, true)?;
+            if leaf_id == 0 {
+                hit_found.set(true);
+            }
+            Some(toi)
+        },
+    );
+    assert_eq!(best, Some((0, 5.0)));
+    assert_eq!(
+        scored_far_after_hit.get(),
+        0,
+        "deferred branches with score >= best_cost must be pruned before scoring children"
+    );
+
+    // When leaf 0's primitive misses despite its AABB intersecting the ray, deferred
+    // branches with score < best_cost must still be visited to find leaf 1 at t = 15.0.
+    let second = bvh.find_best(
+        1000.0,
+        |node, best_so_far| node.cast_ray(&ray, best_so_far),
+        |leaf_id, best_so_far| {
+            if leaf_id == 0 {
+                None
+            } else {
+                leaves[leaf_id as usize].cast_local_ray(&ray, best_so_far, true)
+            }
+        },
+    );
+    assert_eq!(second, Some((1, 15.0)));
+}
+
+#[test]
+fn cast_ray_with_cost_matches_aabb_cast_across_edge_cases() {
+    use crate::query::{Ray, RayCast};
+
+    let leaves: alloc::vec::Vec<Aabb> = (0..12)
+        .map(|i| {
+            let x = (i as Real) * 2.5 + 5.0;
+            let y = ((i % 3) as Real) * 1.25;
+            #[cfg(feature = "dim2")]
+            let (mins, maxs) = (Vector::new(x, y), Vector::new(x + 1.0, y + 1.0));
+            #[cfg(feature = "dim3")]
+            let (mins, maxs) = {
+                let z = ((i / 3) as Real) * 1.25;
+                (Vector::new(x, y, z), Vector::new(x + 1.0, y + 1.0, z + 1.0))
+            };
+            Aabb::new(mins, maxs)
+        })
+        .collect();
+    let bvh = Bvh::from_leaves(BvhBuildStrategy::Binned, &leaves);
+
+    #[cfg(feature = "dim2")]
+    let rays = [
+        // General oblique rays (all_nonzero = true)
+        Ray::new(Vector::new(0.0, 0.2), Vector::new(1.0, 0.15)),
+        Ray::new(Vector::new(40.0, 4.0), Vector::new(-1.0, -0.1)),
+        // Starting inside leaf 0 (tmin < 0 clamped to 0.0)
+        Ray::new(Vector::new(5.5, 0.5), Vector::new(0.7, -0.3)),
+        // Axis-aligned with exact slab boundary and near-boundary (dir.y == 0.0)
+        Ray::new(Vector::new(0.0, 0.0), Vector::new(1.0, 0.0)),
+        Ray::new(Vector::new(0.0, 1.0 - Real::EPSILON), Vector::new(1.0, 0.0)),
+        Ray::new(Vector::new(0.0, 1.0 + 1e-4), Vector::new(1.0, 0.0)),
+        Ray::new(Vector::new(5.5, 10.0), Vector::new(0.0, -1.0)),
+        // Zero direction inside and outside AABB
+        Ray::new(Vector::new(5.5, 0.5), Vector::ZERO),
+        Ray::new(Vector::new(-1.0, -1.0), Vector::ZERO),
+        // Non-finite and subnormal direction fallbacks
+        Ray::new(Vector::new(Real::NAN, 0.5), Vector::new(1.0, 0.1)),
+        Ray::new(Vector::new(0.0, 0.5), Vector::new(Real::NAN, 0.1)),
+        Ray::new(Vector::new(0.0, 0.5), Vector::new(Real::INFINITY, 0.1)),
+        Ray::new(
+            Vector::new(0.0, 0.5),
+            Vector::new(1.0, Real::MIN_POSITIVE * 0.25),
+        ),
+    ];
+
+    #[cfg(feature = "dim3")]
+    let rays = [
+        // General oblique rays (all_nonzero = true)
+        Ray::new(Vector::new(0.0, 0.2, 0.2), Vector::new(1.0, 0.15, 0.12)),
+        Ray::new(Vector::new(40.0, 4.0, 4.0), Vector::new(-1.0, -0.1, -0.08)),
+        // Starting inside leaf 0 (tmin < 0 clamped to 0.0)
+        Ray::new(Vector::new(5.5, 0.5, 0.5), Vector::new(0.7, -0.3, 0.2)),
+        // Axis-aligned with exact slab boundary and near-boundary (dir.y == 0.0, dir.z == 0.0)
+        Ray::new(Vector::new(0.0, 0.0, 0.5), Vector::new(1.0, 0.0, 0.0)),
+        Ray::new(
+            Vector::new(0.0, 1.0 - Real::EPSILON, 0.5),
+            Vector::new(1.0, 0.0, 0.0),
+        ),
+        Ray::new(
+            Vector::new(0.0, 1.0 + 1e-4, 0.5),
+            Vector::new(1.0, 0.0, 0.0),
+        ),
+        Ray::new(Vector::new(5.5, 10.0, 0.5), Vector::new(0.0, -1.0, 0.0)),
+        // Zero direction inside and outside AABB
+        Ray::new(Vector::new(5.5, 0.5, 0.5), Vector::ZERO),
+        Ray::new(Vector::new(-1.0, -1.0, -1.0), Vector::ZERO),
+        // Non-finite and subnormal direction fallbacks
+        Ray::new(Vector::new(Real::NAN, 0.5, 0.5), Vector::new(1.0, 0.1, 0.1)),
+        Ray::new(Vector::new(0.0, 0.5, 0.5), Vector::new(Real::NAN, 0.1, 0.1)),
+        Ray::new(
+            Vector::new(0.0, 0.5, 0.5),
+            Vector::new(Real::INFINITY, 0.1, 0.1),
+        ),
+        Ray::new(
+            Vector::new(0.0, 0.5, 0.5),
+            Vector::new(1.0, Real::MIN_POSITIVE * 0.25, 0.1),
+        ),
+    ];
+
+    for ray in &rays {
+        for &max_toi in &[0.0, 6.0, 100.0, Real::MAX] {
+            let expected = bvh.find_best(
+                max_toi,
+                |node, best| node.cast_ray(ray, best),
+                |id, best| leaves[id as usize].cast_local_ray(ray, best, true),
+            );
+            let actual = bvh.cast_ray_with_cost(ray, max_toi, |id, best| {
+                leaves[id as usize].cast_local_ray(ray, best, true)
+            });
+            assert_eq!(
+                actual.map(|(id, t)| (id, t.to_bits())),
+                expected.map(|(id, t)| (id, t.to_bits())),
+                "mismatch for ray={ray:?} max_toi={max_toi}"
+            );
+        }
+    }
+
+    // Directly check the non-finite and subnormal guards and tmin >= 0 clamping
+    // against scalar `node.cast_ray` using a leaf callback that accepts visited leaves.
+    // - An infinite direction component has `1.0 / inf == 0.0` (which would otherwise be
+    //   misclassified as a zero-direction axis by `cast_inv_ray_axis_aligned`).
+    #[cfg(feature = "dim2")]
+    let inf_dir_ray = Ray::new(Vector::new(0.0, 0.5), Vector::new(Real::INFINITY, 0.0));
+    #[cfg(feature = "dim3")]
+    let inf_dir_ray = Ray::new(
+        Vector::new(0.0, 0.5, 0.5),
+        Vector::new(Real::INFINITY, 0.0, 0.1),
+    );
+    let expected_inf = bvh.find_best(
+        100.0,
+        |node, best| node.cast_ray(&inf_dir_ray, best),
+        |_, _| Some(0.0),
+    );
+    let actual_inf = bvh.cast_ray_with_cost(&inf_dir_ray, 100.0, |_, _| Some(0.0));
+    assert_eq!(
+        actual_inf, expected_inf,
+        "infinite ray direction must match scalar AABB cast"
+    );
+
+    // - A ray whose direction has a non-zero subnormal component (1/d == +inf) with
+    //   origin lying right on the leaf's min face (0.0 * inf == NaN if unguarded) must
+    //   still match `Aabb::cast_local_ray` and hit leaf 0.
+    #[cfg(feature = "dim2")]
+    let subnormal_boundary_ray = Ray::new(
+        Vector::new(0.0, 0.0),
+        Vector::new(1.0, Real::MIN_POSITIVE * 0.25),
+    );
+    #[cfg(feature = "dim3")]
+    let subnormal_boundary_ray = Ray::new(
+        Vector::new(0.0, 0.0, 0.5),
+        Vector::new(1.0, Real::MIN_POSITIVE * 0.25, 0.001),
+    );
+    let expected_sub = bvh.find_best(
+        100.0,
+        |node, best| node.cast_ray(&subnormal_boundary_ray, best),
+        |id, best| leaves[id as usize].cast_local_ray(&subnormal_boundary_ray, best, true),
+    );
+    let actual_sub = bvh.cast_ray_with_cost(&subnormal_boundary_ray, 100.0, |id, best| {
+        leaves[id as usize].cast_local_ray(&subnormal_boundary_ray, best, true)
+    });
+    assert_eq!(
+        actual_sub.map(|(id, t)| (id, t.to_bits())),
+        expected_sub.map(|(id, t)| (id, t.to_bits())),
+        "subnormal boundary ray must match scalar AABB cast"
+    );
+
+    // - A ray starting inside leaf 0 with max_toi == 0.0 must clamp tmin to 0.0
+    //   (not pass `left_score < best_cost` with a negative score).
+    #[cfg(feature = "dim2")]
+    let inside_ray = Ray::new(Vector::new(5.5, 0.5), Vector::new(0.7, -0.3));
+    #[cfg(feature = "dim3")]
+    let inside_ray = Ray::new(Vector::new(5.5, 0.5, 0.5), Vector::new(0.7, -0.3, 0.2));
+    assert_eq!(
+        bvh.cast_ray_with_cost(&inside_ray, 0.0, |_, _| Some(-1.0)),
+        None,
+        "clamped tmin == 0.0 must not pass find_best when max_toi == 0.0"
+    );
+}

@@ -366,7 +366,9 @@ impl Bvh {
         leaf_cost: impl Fn(u32, Real) -> Option<L>,
     ) -> Option<(u32, L)> {
         // A stack with 32 elements should be more than enough in most cases.
-        let mut stack = Self::traversal_stack();
+        // Store each deferred node's lower-bound score so entries invalidated by a
+        // tighter `best_cost` can be skipped without loading the node or scoring its children.
+        let mut stack: SmallVec<[(u32, Real); TRAVERSAL_STACK_SIZE]> = SmallVec::new();
         let mut best_val = None;
         let mut best_cost = max_cost;
         let mut best_id = u32::MAX;
@@ -426,7 +428,7 @@ impl Bvh {
                         }
                     }
                 } else if found_next {
-                    stack.push(right.children);
+                    stack.push((right.children, right_score));
                 } else {
                     curr_id = right.children;
                     found_next = true;
@@ -434,10 +436,14 @@ impl Bvh {
             }
 
             if !found_next {
-                if let Some(next) = stack.pop() {
-                    curr_id = next;
-                } else {
-                    return best_val.map(|val| (best_id, val));
+                loop {
+                    let Some((next, next_score)) = stack.pop() else {
+                        return best_val.map(|val| (best_id, val));
+                    };
+                    if next_score < best_cost {
+                        curr_id = next;
+                        break;
+                    }
                 }
             }
         }
